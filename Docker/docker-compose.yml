@@ -1,0 +1,34 @@
+# APK:plugin:TRENDNET — TRENDnet switch tables over SNMP, one container per switch.
+#     COMPOSE_PROFILES=switches docker compose -f 'APK:PODS/POD:APK/APK:plugin:TRENDNET/Docker/docker-compose.yml' up -d --build
+# Normally started with the other plugins, by node role (see APK:plugins:Build):
+#     COMPOSE_PROFILES=discovery,l2 docker compose -f 'APK:PODS/POD:APK/APK:plugins:Build/Docker/docker-compose.yml' up -d
+# The image, the capability floor, the broker variables and the healthcheck are
+# the base service in APK:plugins:Build/Docker/plugin-base.yml; this file says
+# only what is THIS plugin's. No bind mounts, so no `bind:` sub-key to carry.
+
+# ONE PROJECT WITH THE REST (`apk-audio`), so the plugins clump with the node.
+name: apk-audio
+
+services:
+  trendnet:
+    extends:
+      file: "../../APK:plugins:Build/Docker/plugin-base.yml"
+      service: plugin-bridge
+    container_name: Plugin-TRENDNET
+    command: ["trendnet-agent", "--host", "${APK_TRENDNET_HOST:-}", "--broker", "${APK_PLUGIN_BRIDGE_MQTT_HOST:-host.docker.internal}", "--broker-port", "${APK_BAREMETAL_MQTT_PORT:-1883}"]
+    profiles: [switches]
+    # ONE CONTAINER PER SWITCH, like APK:plugin:NETGEAR, and the same profile.
+    environment:
+      TRENDNET_COMMUNITY: ${TRENDNET_COMMUNITY:-}
+    # Not built on apk-plugin-runner, so there is no health file to read; the
+    # base check would report it unhealthy for ever.
+    healthcheck:
+      disable: true
+
+volumes:
+  # LOGGER STORAGE — owned by DATABSE:volume:Log STORAGE, which is up first.
+  apk-audio-logs:
+    name: apk-audio-logs
+    external: true
+  mac-lookup-cache:
+    name: apk-audio-mac-lookup-cache
