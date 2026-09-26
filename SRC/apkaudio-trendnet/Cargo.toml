@@ -30,6 +30,8 @@ workspace = "../../../../discovery/SRC"
 # `Vendors/Netgear/apkaudio-netgear/`; this crate started at the right depth,
 # and the difference is whether its config.ini reaches the bus at all.
 [dependencies]
+# The runner every plugin container is built on (PLAN-3316.01 step 7).
+apk-plugin-runner = { path = "../../../../discovery/SRC/RUNNER" }
 # NO SNMP CRATE, AND THAT IS THE STATEMENT. SNMPv2c GET and GETNEXT are a
 # hundred lines of BER against a UDP socket, and `src/snmp.rs` is that hundred
 # lines with tests that run without a switch. Pulling a transitive dependency
