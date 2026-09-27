@@ -18,7 +18,7 @@ services:
     command: ["trendnet-agent", "--host", "${APK_TRENDNET_HOST:-}"]
     # No --broker: the runner dials MQTT_HOST/MQTT_PORT from plugin-base.yml.
     profiles: [switches]
-    # ONE CONTAINER PER SWITCH, like APK:plugin:NETGEAR, and the same profile.
+    # ONE CONTAINER PER SWITCH, like PLUGIN:NETGEAR, and the same profile.
     environment:
       TRENDNET_COMMUNITY: ${TRENDNET_COMMUNITY:-}
     # ON apk-plugin-runner since PLAN-3316.01 step 7, so the base healthcheck
