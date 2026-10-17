@@ -1,9 +1,9 @@
-# PLUGIN:TRENDNET — TRENDnet switch tables over SNMP, one container per switch.
-#     COMPOSE_PROFILES=switches docker compose -f 'PODS/POD:THICK/plugin/PLUGIN:TRENDNET/Docker/docker-compose.yml' up -d --build
+# PLUGIN.TRENDNET — TRENDnet switch tables over SNMP, one container per switch.
+#     COMPOSE_PROFILES=switches docker compose -f 'PODS/POD.THICK/PLUGINS/PLUGIN.TRENDNET/Docker/docker-compose.yml' up -d --build
 # Normally started with the other plugins, by node role (see discovery):
-#     COMPOSE_PROFILES=discovery,l2 docker compose -f 'PODS/POD:THICK/discovery/Docker/docker-compose.yml' up -d
+#     COMPOSE_PROFILES=discovery,l2 docker compose -f 'PODS/POD.THICK/DISCOVERY.Engine/Docker/docker-compose.yml' up -d
 # The image, the capability floor, the broker variables and the healthcheck are
-# the base service in discovery/Docker/plugin-base.yml; this file says
+# the base service in DISCOVERY.Engine/Docker/plugin-base.yml; this file says
 # only what is THIS plugin's. No bind mounts, so no `bind:` sub-key to carry.
 
 # ONE PROJECT WITH THE REST (`apk-audio`), so the plugins clump with the node.
@@ -12,13 +12,13 @@ name: apk-audio
 services:
   trendnet:
     extends:
-      file: "../../../discovery/Docker/plugin-base.yml"
+      file: "../../../DISCOVERY.Engine/Docker/plugin-base.yml"
       service: plugin-bridge
     container_name: Plugin-TRENDNET
     command: ["trendnet-agent", "--host", "${APK_TRENDNET_HOST:-}"]
     # No --broker: the runner dials MQTT_HOST/MQTT_PORT from plugin-base.yml.
     profiles: [switches]
-    # ONE CONTAINER PER SWITCH, like PLUGIN:NETGEAR, and the same profile.
+    # ONE CONTAINER PER SWITCH, like PLUGIN.NETGEAR, and the same profile.
     environment:
       TRENDNET_COMMUNITY: ${TRENDNET_COMMUNITY:-}
     # ON apk-plugin-runner since PLAN-3316.01 step 7, so the base healthcheck
