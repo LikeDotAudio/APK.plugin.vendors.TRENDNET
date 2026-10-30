@@ -15,7 +15,7 @@ cited here, not copied. Paths are under `SRC/apkaudio-trendnet/`.
 | **No socket held between ticks.** A fresh socket per `Session::open`, so a moved neighbour entry cannot leave it deaf. | `Session::open` (`src/snmp.rs:194-213`) |
 | **Secrets off argv.** The community comes from `TRENDNET_COMMUNITY`, else `SNMP_COMMUNITY`, else `public`. | `community()` (`src/agent.rs:103`), `src/main.rs:86-92` |
 | **A fixture is not evidence about hardware.** Stub and loopback test write their own BER and say so. | `examples/stub_snmp_switch.rs`, `tests/loopback_agent.rs` headers |
-| **Nothing to poll is said, not polled.** An empty \`--host\` puts \`unavailable\` and the reason on the module's \`incoming/state\`/\`detail\` once, then waits. | \`say_unavailable\` (\`src/agent.rs:111\`) |
+| **Nothing to poll is said, not polled.** An empty `--host` puts `unavailable` and the reason on the module's `incoming/state`/`detail` once, then waits. | `say_unavailable` (`src/agent.rs:111`) |
 | **Two binaries, one library.** `trendnet-cli` asks once; `trendnet-agent` is a separate program on the same `snmp::Session`. | `Cargo.toml` `[[bin]]`, `src/lib.rs` |
 
 ## Where the code breaks a rule
