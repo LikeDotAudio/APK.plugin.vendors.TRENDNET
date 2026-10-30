@@ -1,15 +1,88 @@
 # APK:plugin:TRENDNET
 
-TRENDnet switch tables over SNMP, one container per switch.
+TRENDnet switch tables over SNMP, one container per switch. Reads a web-smart
+switch (written against the TEG-240WS) over SNMPv2c — MIB-II, IF-MIB,
+EtherLike-MIB duplex and, when present, Q-BRIDGE-MIB VLANs — and publishes what
+it heard, retained. It never writes to a switch.
 
 | | |
 |---|---|
-| **Recipe** | `Docker/docker-compose.yml` — no Dockerfile: it runs a binary from the shared plugin image built by `APK:discovery` |
-| **Source** | `SRC/` (this repository — https://github.com/LikeDotAudio/APK.plugin.vendors.TRENDNET.git) — crate `SRC/apkaudio-trendnet`, bin `trendnet-agent`; built by the shared plugin image |
-| **Profile** | `switches` |
-| **Talks to** | the broker only |
+| **Recipe** | `Docker/docker-compose.yml` — no Dockerfile: the service `trendnet` `extends` `plugin-bridge` in `PODS/POD.THICK/DISCOVERY.Engine/Docker/plugin-base.yml` and runs `trendnet-agent --host ${APK_TRENDNET_HOST}` from the shared plugin image `DISCOVERY.Engine/Docker/Dockerfile` builds |
+| **Container** | `Plugin-TRENDNET`, compose project `apk-audio`, profile `switches`; community from `TRENDNET_COMMUNITY` |
+| **Source** | `SRC/apkaudio-trendnet/` (this repository — https://github.com/LikeDotAudio/APK.plugin.vendors.TRENDNET.git) — crate `apkaudio-trendnet`, a member of the `DISCOVERY.Engine/SRC` cargo workspace; bins `trendnet-agent` (`src/agent.rs`, on `apk-plugin-runner`) and `trendnet-cli` (`src/main.rs`) |
+| **Talks to** | the broker, and one switch on UDP 161 |
+| **Bench unit** | `SRC/apkaudio-trendnet/TEG-240WS-facts.md` — what the TEG-240WS on the bench said, measured 2026-09-25. SNMP on it is still unverified |
+| **Vendor files** | `Vendor Files/` — manuals, datasheet, MIB zip, firmware images, the Windows utility |
 
 A real binary nothing ran. Moved into its own container by PLAN-3316.01.
+
+## Run, build, test
+
+```bash
+APK_TRENDNET_HOST=<switch> TRENDNET_COMMUNITY=<read-only> \
+  COMPOSE_PROFILES=switches docker compose -f 'PODS/POD.THICK/PLUGINS/PLUGIN.TRENDNET/Docker/docker-compose.yml' up -d --build
+
+# From PODS/POD.THICK/DISCOVERY.Engine/SRC (the workspace root):
+cargo test -p apkaudio-trendnet          # unit tests + tests/loopback_agent.rs (an in-process SNMP fixture)
+cargo run -p apkaudio-trendnet --bin trendnet-cli -- --host <switch> -c <community> device
+cargo run -p apkaudio-trendnet --example stub_snmp_switch     # a MIB-II-only fixture agent, not a TEG-240WS
+```
+
+`trendnet-cli` subcommands: `device`, `ports`, `vlans`, `get <oid>`, `walk <oid>` — JSON on stdout.
+`trendnet-agent` flags: `--host` (required), `--interval` (30 s), `--timeout` (3 s), `--once` (poll once and
+exit, without the runner; only then are `--broker` / `--broker-port` read). The community comes from
+`TRENDNET_COMMUNITY`, else `SNMP_COMMUNITY`, else `public` — never argv.
+
+## On the bus
+
+| Topic | Kept? | What |
+|---|---|---|
+| `APK.audio/System/Protocols/trendnet/Device/{host}/state` | retained | `reachable` + which leaves were read, or `reachable: false` + why; also the per-switch last will |
+| `…/Device/{host}/device` | retained | the system group as one object |
+| `…/Device/{host}/ports` | retained | the interface table, decoded rows per `SWITCH_PORTS_ROW.md` (`src/mib.rs` `COLUMNS`) |
+| `…/Device/{host}/vlans` | retained | Q-BRIDGE static VLANs — absent, not empty, when the switch does not implement it |
+| `APK.audio/System/Protocols/trendnet/config`, `/incoming/…`, `/outgoing/selftest[_run]` | per the runner | `apk-plugin-runner` |
+
+`{host}` is the `--host` value through `sanitize_segment`. `SRC/apkaudio-trendnet/config.ini` holds no key either
+binary reads; the runner publishes it as the module's description.
+
+## When something goes wrong
+
+- A switch that does not answer is a fact, published: `state` says `reachable: false` and why. The agent keeps
+  polling.
+- One read failing does not abort the tick: a switch that answers the system group and refuses the interface
+  table still has its `device` leaf published, and the failure lands in `state` (`poll_once`).
+- No Q-BRIDGE-MIB is silent, not a fault: `vlans` is simply not published.
+- The UDP socket is opened per tick, so a moved neighbour entry cannot leave the agent quietly deaf.
+- The broker going away is paced by `broker_backoff`; the will on `Device/{host}/state` says the agent is gone.
+- The loop does not call `apk_plugin_runner::tick()`, so a wedged poll is not detected as a stall.
+- `APK_TRENDNET_HOST` unset leaves `--host` empty; `sanitize_segment` turns that into `_`, so such a container
+  publishes `Device/_/state` = `reachable: false` every interval rather than refusing to start.
+
+## Philosophy
+
+- **Read, never write.** `src/snmp.rs` has no SetRequest and neither binary has a write path; a VLAN or port
+  change to real hardware goes through a path a human confirmed (`src/lib.rs`, `src/agent.rs`). Give it a
+  read-only community so the switch enforces it too.
+- **Standard MIBs only, nothing vendor-private.** Every OID is MIB-II / IF-MIB / EtherLike / Q-BRIDGE; mirroring,
+  QoS and ACLs are absent on purpose (`src/mib.rs`).
+- **Absent is not empty.** No `vlans` leaf means "never asked to have one"; an empty table means "configured and
+  empty"; no `poe` / `neighbors` leaf because guessing would draw "all off" (`src/mib.rs`).
+- **No SNMP crate.** SNMPv2c GET/GETNEXT is a hundred lines of BER over `std::net::UdpSocket`, and the workspace
+  builds offline from a committed lock (`SRC/apkaudio-trendnet/Cargo.toml`, `src/snmp.rs`).
+- **One process, one switch.** An unreachable switch cannot stall another in a shared loop, and every topic and
+  the will carry the host (`src/agent.rs`, PLAN-959.02).
+- **Secrets off argv.** The daemon's community comes from the environment, because argv sits in
+  `/proc/<pid>/cmdline` (`src/agent.rs`).
+- **A fixture is not evidence about hardware.** The stub and the loopback test encode BER independently and say
+  so; a green run measures the agent, never the switch (`examples/stub_snmp_switch.rs`,
+  `tests/loopback_agent.rs`).
+- **Two binaries, one library.** The CLI answers one question; the agent is a separate program, not a `--daemon`
+  flag, and both use the same `snmp::Session` (`src/lib.rs`, `Cargo.toml`).
+
+## Plans
+
+Plans live only in `Documentation/🛣Roadmap/roadmap.htm` at the root of APK.audio.
 
 ---
 

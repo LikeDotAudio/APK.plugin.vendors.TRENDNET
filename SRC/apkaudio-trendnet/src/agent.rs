@@ -44,9 +44,9 @@
 //! open — exits 1, and it does so the way `trendnet-cli` does: `{"error": "…"}`
 //! on stderr.
 //!
-//! ONE PROCESS, ONE SWITCH — and `rig_up.sh` starts one per `trendnet` row in
-//! the inventory (PLAN-392.03), so two of these run side by side the day a
-//! second switch is racked. The inventory is not read here: two switches are
+//! ONE PROCESS, ONE SWITCH — compose runs one container per switch
+//! (`Docker/docker-compose.yml`, `--host ${APK_TRENDNET_HOST}`), so two of
+//! these run side by side the day a second switch is racked. The inventory is not read here: two switches are
 //! two processes with two `--host` arguments, so an unreachable one cannot
 //! stall the other inside a shared loop and a supervisor can restart exactly
 //! the one that died. Everything this process says therefore has to carry the
