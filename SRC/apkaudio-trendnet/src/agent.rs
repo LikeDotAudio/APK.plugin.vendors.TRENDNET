@@ -106,6 +106,34 @@ fn community() -> String {
         .unwrap_or_else(|_| "public".to_string())
 }
 
+/// Nothing to poll under the runner: say so on the bus, retained, and wait —
+/// never return, so the runner does not read a finished agent as a death.
+fn say_unavailable(broker: &str, broker_port: u16, why: &str) -> ! {
+    let state = apkaudio_contracts::baremetal_io::module_incoming("trendnet", "state").map(|(t, _)| t);
+    let detail = apkaudio_contracts::baremetal_io::module_incoming("trendnet", "detail").map(|(t, _)| t);
+    if let (Ok(state), Ok(detail)) = (state, detail) {
+        let mut options = MqttOptions::new(format!("apkaudio-trendnet-unavailable-{}", std::process::id()), broker, broker_port);
+        options.set_keep_alive(Duration::from_secs(30));
+        if let Some((user, secret)) = apkaudio_contracts::broker_auth::credentials() {
+            options.set_credentials(user, secret);
+        }
+        options.set_last_will(LastWill::new(&state, "unavailable", QoS::AtLeastOnce, true));
+        let (client, mut connection) = Client::new(options, 8);
+        let text = format!("{why} — set it in the environment the stack is brought up from, then up-stack this plugin");
+        let _ = client.publish(&detail, QoS::AtLeastOnce, true, text);
+        let _ = client.publish(&state, QoS::AtLeastOnce, true, "unavailable");
+        // the connection must be driven for anything to leave; a broker that is away is retried
+        for event in connection.iter() {
+            if event.is_err() {
+                std::thread::sleep(Duration::from_secs(2));
+            }
+        }
+    }
+    loop {
+        std::thread::sleep(Duration::from_secs(3600));
+    }
+}
+
 fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -139,6 +167,21 @@ fn main() {
 }
 
 fn run(cli: Cli, broker: &str, broker_port: u16) {
+    // NO SWITCH, NO POLL. Compose passes `--host "${APK_TRENDNET_HOST:-}"`, so a
+    // node that took the `switches` role without naming a switch hands us an
+    // empty host -- and polling "" published `Device/_/state reachable:false`
+    // every 30 s, a switch that does not exist reported as down. Refused the
+    // way `netgear-agent` refuses a missing password: said on the module's own
+    // state, retained, and the process waits rather than returning into a
+    // restart loop.
+    if cli.host.trim().is_empty() {
+        let why = "no switch to watch: --host is empty (set APK_TRENDNET_HOST)".to_string();
+        eprintln!("{}", serde_json::json!({ "error": why }));
+        if cli.once {
+            std::process::exit(1);
+        }
+        say_unavailable(broker, broker_port, &why);
+    }
     let community = community();
 
     // The client id carries the switch, because several of these run side by
