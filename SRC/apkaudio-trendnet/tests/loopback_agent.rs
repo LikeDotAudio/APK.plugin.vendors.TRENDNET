@@ -7,8 +7,9 @@
 //! anything about a switch. Every byte the agent below puts on the wire agrees
 //! with RFC 1213, IF-MIB and Q-BRIDGE-MIB *by construction*, so a green run
 //! measures the decoder, the BER on both sides and `Session`'s walk — never the
-//! hardware. `BLOCKED-PLAN-504.01` records that no TEG-240WS is reachable from
-//! this bench. Do not read a passing test here as a switch that answered.
+//! hardware. The real unit was reached 2026-09-25 (`TEG-240WS-facts.md`), but
+//! its SNMP is still unverified there. Do not read a passing test here as a
+//! switch that answered.
 //!
 //! WHY IT EXISTS AT ALL, GIVEN THAT. The crate's 38 unit tests build a
 //! `Binding` or a byte slice by hand and assert what the decoder makes of it.

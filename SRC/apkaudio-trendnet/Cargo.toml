@@ -22,13 +22,13 @@ workspace = "../../../../DISCOVERY.Engine/SRC"
 # `APK.audio/System/Protocols/trendnet/Device/{host}/`. They share `src/lib.rs`
 # so both reach the wire through the SAME `snmp::Session`.
 #
-# THE FOLDER IS TWO LEVELS DEEP ON PURPOSE. `Core/orchestrator/src/broker.rs`
-# recognises a module by a kind prefix from a closed taxonomy plus a
-# `config.ini`, so a crate sitting directly at `Vendors/<vendor>/` carries no
-# prefix, is read as the vendor GROUP itself, and is invisible to the config
-# walk. `Vendors/Netgear/` was exactly that until PLAN-403.01 moved it to
-# `Vendors/Netgear/apkaudio-netgear/`; this crate started at the right depth,
-# and the difference is whether its config.ini reaches the bus at all.
+# HOW ITS config.ini REACHES THE BUS. No folder walk does it any more:
+# `trendnet-agent` runs under `apk_plugin_runner::serve` with
+# `config_ini: include_str!("../config.ini")` and token `trendnet`, and the
+# runner publishes it retained at `module_topic` —
+# `APK.audio/System/Protocols/trendnet/config` (src/agent.rs, `main`). The crate
+# sits at `SRC/apkaudio-trendnet/` because that is a member path of the
+# DISCOVERY.Engine/SRC workspace; the depth no longer decides anything.
 [dependencies]
 # The runner every plugin container is built on (PLAN-3316.01 step 7).
 apk-plugin-runner = { path = "../../../../DISCOVERY.Engine/SRC/RUNNER" }
@@ -44,8 +44,8 @@ apk-plugin-runner = { path = "../../../../DISCOVERY.Engine/SRC/RUNNER" }
 # `json` is the payload shape every leaf is published in and the CLI's stdout.
 serde_json = "1"
 
-# The house CLI crate -- `apkaudio-netgear`, `komand`, `heartbeat` and
-# `orchestrator` all derive their arguments the same way.
+# The house CLI crate -- the other plugin binaries derive their arguments the
+# same way.
 clap = { version = "4.5", features = ["derive"] }
 
 # rumqttc 0.24 and the contracts crate: signals 1 and 2 of the Generation-B

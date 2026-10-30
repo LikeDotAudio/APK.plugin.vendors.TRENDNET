@@ -6,16 +6,17 @@
 //! WHAT THIS OWNS. One `UdpSocket`, one sorted table of `(oid, value)` pairs,
 //! and the two PDUs `snmp::Session` sends: GetRequest and GetNextRequest. It is
 //! the counterpart of `apkaudio-netgear`'s `examples/stub_switch.rs`, and it
-//! exists for the same reason: `check.sh trendnet` has to be able to prove
-//! `trendnet-agent` end to end on a bench with no switch on it.
+//! exists for the same reason: so a person can run `trendnet-agent` end to end
+//! against a broker on a bench with no switch on it (README, "Run, build,
+//! test"). No script runs it; it is started by hand.
 //!
 //! WHAT IT IS NOT EVIDENCE OF. Nothing here says anything about a real switch.
 //! Every byte below agrees with RFC 1213 and IF-MIB *by construction*, so a
-//! green lane measures the agent, the wire format and the bus — never the
-//! hardware. `BLOCKED-PLAN-504.01` records that no TEG-240WS is reachable from
-//! this bench and no address for one could be verified by anything; that stays
-//! true with this file in the tree. Do not read a passing lane as a switch that
-//! answered.
+//! green run measures the agent, the wire format and the bus — never the
+//! hardware. The real unit was reached on 2026-09-25 and what it said is in
+//! `TEG-240WS-facts.md`; its SNMP is still unverified there (SNMP ships
+//! disabled on that firmware). Do not read a passing run against this fixture
+//! as a switch that answered.
 //!
 //! IT ENCODES BER ITSELF, AND THE DUPLICATION IS THE POINT. `snmp.rs`'s encoder
 //! is private and this is an example — an external consumer of the crate — so
@@ -38,16 +39,16 @@
 //! a bus.
 //!
 //! THE PORT IS ALWAYS GIVEN, NEVER DEFAULTED TO 161. Binding 161 needs
-//! privilege and would collide with a real agent on this host. The harness
-//! takes an ephemeral port from the kernel and hands it here, which is also why
-//! two sessions can run this lane a second apart.
+//! privilege and would collide with a real agent on this host. Whoever starts
+//! it names a free high port, which is also why two runs a second apart never
+//! fight for 161.
 
 use std::net::UdpSocket;
 
 /// The community this fixture answers to. A request carrying anything else is
 /// DROPPED rather than refused, which is what a real agent does — an SNMP agent
 /// with the wrong community is indistinguishable from one that is not there,
-/// and the lane asserts that the agent reports that as an unreachable switch
+/// and the agent must report that as an unreachable switch
 /// rather than as its own failure.
 const DEFAULT_COMMUNITY: &str = "public";
 

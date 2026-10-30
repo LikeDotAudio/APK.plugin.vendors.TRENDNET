@@ -9,12 +9,11 @@
 //! testable without a bus and without a switch.
 //!
 //! THE FAMILY IS NOT NEW. `APK.audio/System/Protocols/{proto}/{...path}` is
-//! already in the grammar, and `Core/orchestrator/src/broker.rs`'s
-//! `protocol_token()` reads this crate's folder -- `apkaudio-trendnet` -- as
-//! the token `trendnet`, which is what `mqtt.rs`'s `module_topic()` will
-//! default the published config to. So the family here is the one the
-//! orchestrator was already going to choose rather than a second opinion about
-//! it, and `parses_as_the_protocols_family` below is that claim as a test.
+//! already in the grammar, and `trendnet-agent` runs under `apk_plugin_runner`
+//! with the token `trendnet`, whose `module_topic()` defaults the published
+//! config to `APK.audio/System/Protocols/trendnet`. So the family here is the
+//! one the runner already uses rather than a second opinion about it, and
+//! `parses_as_the_protocols_family` below is that claim as a test.
 //! `Device/` is the path head `apkaudio-netgear`, `apkaudio-visa` and
 //! `apkaudio-ptp` already use for a thing on the far end of a wire.
 //!
