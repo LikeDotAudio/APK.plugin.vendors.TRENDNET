@@ -80,6 +80,10 @@ binary reads; the runner publishes it as the module's description.
 - **Two binaries, one library.** The CLI answers one question; the agent is a separate program, not a `--daemon`
   flag, and both use the same `snmp::Session` (`src/lib.rs`, `Cargo.toml`).
 
+## Wiki
+
+The depth — principles, architecture, delivery, smoke results — is in the wiki: [Documentation/README.md](Documentation/README.md).
+
 ## Plans
 
 Plans live only in `Documentation/🛣Roadmap/roadmap.htm` at the root of APK.audio.

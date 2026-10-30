@@ -1,0 +1,27 @@
+# Principles — PLUGIN.TRENDNET
+
+What the TRENDnet SNMP reader keeps, each with the code that keeps it. Ecosystem rules live in the root
+([Doctrine](../../../../../../Documentation/%F0%9F%8F%9BPhilosophy/Doctrine/readme.Doctrine.md), [A frame may not write to hardware](../../../../../../Documentation/%F0%9F%8F%9BPhilosophy/Doctrine/readme.A%20frame%20may%20not%20write%20to%20hardware.md));
+cited here, not copied. Paths are under `SRC/apkaudio-trendnet/`.
+
+| Principle | Kept by |
+|---|---|
+| **Read, never write.** No SetRequest exists; neither binary has a write path. | `src/snmp.rs` — only `PDU_GET`/`PDU_GET_NEXT` (`:64-65`), `Session::get`/`get_next`/`walk` (`:232-250`) |
+| **Standard MIBs only.** MIB-II, IF-MIB, EtherLike duplex, Q-BRIDGE VLANs; nothing vendor-private, no guessing from a datasheet. | `src/mib.rs` `SCALARS` (`:137`), `COLUMNS` (`:192`), VLAN OIDs (`:111-129`) |
+| **Absent is not empty.** A switch without Q-BRIDGE-MIB gets no `vlans` leaf, not an empty one. | `mib::vlans` returns `Ok(None)` (`src/mib.rs:443`); test `a_switch_without_q_bridge_publishes_three_and_says_so` (`src/publish.rs:191`) |
+| **Unreachable is a published fact.** `state` carries `reachable: false` and why; one failed read does not abort the tick. | `poll_once` (`src/agent.rs:220`), `publish::unreachable` (`src/publish.rs:104`) |
+| **One process, one switch; every topic names it.** | `Device/{host}/…` from `publish::device_topic` (`src/publish.rs:70`); per-switch Will (`src/agent.rs:171`); test `the_agent_says_nothing_on_a_topic_that_does_not_name_its_switch` |
+| **No SNMP crate.** BER over `std::net::UdpSocket`, because the workspace builds offline from a committed lock. | `Cargo.toml` dependency note; `src/snmp.rs` |
+| **No socket held between ticks.** A fresh socket per `Session::open`, so a moved neighbour entry cannot leave it deaf. | `Session::open` (`src/snmp.rs:194-213`) |
+| **Secrets off argv.** The community comes from `TRENDNET_COMMUNITY`, else `SNMP_COMMUNITY`, else `public`. | `community()` (`src/agent.rs:103`), `src/main.rs:86-92` |
+| **A fixture is not evidence about hardware.** Stub and loopback test write their own BER and say so. | `examples/stub_snmp_switch.rs`, `tests/loopback_agent.rs` headers |
+| **Two binaries, one library.** `trendnet-cli` asks once; `trendnet-agent` is a separate program on the same `snmp::Session`. | `Cargo.toml` `[[bin]]`, `src/lib.rs` |
+
+## Where the code breaks a rule
+
+- **Silence is not checked.** The poll loop does not call `apk_plugin_runner::tick()`, so a wedged poll is not
+  seen as a stall (`src/agent.rs` `run`).
+- **An empty host is not refused.** `APK_TRENDNET_HOST` unset gives `--host ""`, sanitised to `_`; the
+  container publishes `Device/_/state` = unreachable forever instead of stopping.
+- **The real switch's SNMP is unverified** (`TEG-240WS-facts.md`, "Still open"): every passing test measures
+  the agent against fixtures.
