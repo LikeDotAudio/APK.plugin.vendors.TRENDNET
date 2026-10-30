@@ -134,6 +134,10 @@ fn say_unavailable(broker: &str, broker_port: u16, why: &str) -> ! {
     }
 }
 
+/// How often the sleep between polls tells the runner it is still alive —
+/// well inside the runner's default 120 s stall window.
+const TICK_WHILE_IDLE: Duration = Duration::from_secs(15);
+
 fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -232,13 +236,27 @@ fn run(cli: Cli, broker: &str, broker_port: u16) {
         apkaudio_contracts::broker_auth::describe()
     );
 
+    // THE LOOP TICKS THE RUNNER (`apk_plugin_runner::tick`): before and inside
+    // every poll, and every TICK_WHILE_IDLE of the sleep between polls. That
+    // arms the runner's stall exit (`APK_PLUGIN_STALL_SECS`, 120 s), so a poll
+    // wedged on a switch is a restart rather than a process reading "alive"
+    // that polls nothing; a long `--interval` is a slow poll, not a stall.
+    // Under `--once` there is no runner and a tick is an unread store.
     let timeout = Duration::from_secs(cli.timeout.max(1));
     loop {
+        apk_plugin_runner::tick();
         poll_once(&client, &cli.host, &community, timeout);
+        apk_plugin_runner::tick();
         if cli.once {
             break;
         }
-        std::thread::sleep(Duration::from_secs(cli.interval.max(1)));
+        let mut left = Duration::from_secs(cli.interval.max(1));
+        while !left.is_zero() {
+            let nap = left.min(TICK_WHILE_IDLE);
+            std::thread::sleep(nap);
+            left -= nap;
+            apk_plugin_runner::tick();
+        }
     }
 
     // `Agent/state` ends this run at `unavailable`, and that is the LAST WILL
@@ -282,6 +300,8 @@ fn poll_once(client: &Client, host: &str, community: &str, timeout: Duration) {
     let mut published: Vec<&str> = Vec::new();
     let mut first_failure: Option<String> = None;
     for (leaf, read) in required {
+        // Per leaf: the stall window is held against one table walk, not the poll.
+        apk_plugin_runner::tick();
         match read(&session) {
             Ok(body) => {
                 send(client, host, leaf, publish::envelope(host, leaf, at, body));
@@ -299,6 +319,7 @@ fn poll_once(client: &Client, host: &str, community: &str, timeout: Duration) {
     // a fault -- so nothing is published and nothing is logged, because a
     // warning every thirty seconds about a table that will never appear is a
     // log nobody reads. Only a read that FAILED is worth a line.
+    apk_plugin_runner::tick();
     match mib::vlans(&session) {
         Ok(Some(body)) => {
             send(client, host, "vlans", publish::envelope(host, "vlans", at, body));

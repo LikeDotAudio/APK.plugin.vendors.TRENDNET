@@ -55,7 +55,8 @@ binary reads; the runner publishes it as the module's description.
 - No Q-BRIDGE-MIB is silent, not a fault: `vlans` is simply not published.
 - The UDP socket is opened per tick, so a moved neighbour entry cannot leave the agent quietly deaf.
 - The broker going away is paced by `broker_backoff`; the will on `Device/{host}/state` says the agent is gone.
-- The loop does not call `apk_plugin_runner::tick()`, so a wedged poll is not detected as a stall.
+- The loop calls `apk_plugin_runner::tick()` before each poll, per leaf read and every 15 s between polls, so a
+  poll wedged past `APK_PLUGIN_STALL_SECS` (120 s) is a runner exit and a restart.
 - `APK_TRENDNET_HOST` unset leaves `--host` empty, which is refused: the agent says `unavailable` once on
   `APK.audio/System/Protocols/trendnet/incoming/state` (retained) with the reason on `incoming/detail`, and
   waits; `--once` exits 1 (`say_unavailable`, `src/agent.rs`).

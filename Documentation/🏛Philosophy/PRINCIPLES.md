@@ -16,11 +16,10 @@ cited here, not copied. Paths are under `SRC/apkaudio-trendnet/`.
 | **Secrets off argv.** The community comes from `TRENDNET_COMMUNITY`, else `SNMP_COMMUNITY`, else `public`. | `community()` (`src/agent.rs:103`), `src/main.rs:86-92` |
 | **A fixture is not evidence about hardware.** Stub and loopback test write their own BER and say so. | `examples/stub_snmp_switch.rs`, `tests/loopback_agent.rs` headers |
 | **Nothing to poll is said, not polled.** An empty `--host` puts `unavailable` and the reason on the module's `incoming/state`/`detail` once, then waits. | `say_unavailable` (`src/agent.rs:111`) |
+| **Silence is checked.** The poll loop calls `apk_plugin_runner::tick()` before each poll, per leaf read and every 15 s of the sleep, arming the runner's 120 s stall exit. | `run`, `poll_once` (`src/agent.rs`) |
 | **Two binaries, one library.** `trendnet-cli` asks once; `trendnet-agent` is a separate program on the same `snmp::Session`. | `Cargo.toml` `[[bin]]`, `src/lib.rs` |
 
 ## Where the code breaks a rule
 
-- **Silence is not checked.** The poll loop does not call `apk_plugin_runner::tick()`, so a wedged poll is not
-  seen as a stall (`src/agent.rs` `run`).
 - **The real switch's SNMP is unverified** (`TEG-240WS-facts.md`, "Still open"): every passing test measures
   the agent against fixtures.
