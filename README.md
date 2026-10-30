@@ -56,8 +56,9 @@ binary reads; the runner publishes it as the module's description.
 - The UDP socket is opened per tick, so a moved neighbour entry cannot leave the agent quietly deaf.
 - The broker going away is paced by `broker_backoff`; the will on `Device/{host}/state` says the agent is gone.
 - The loop does not call `apk_plugin_runner::tick()`, so a wedged poll is not detected as a stall.
-- `APK_TRENDNET_HOST` unset leaves `--host` empty; `sanitize_segment` turns that into `_`, so such a container
-  publishes `Device/_/state` = `reachable: false` every interval rather than refusing to start.
+- `APK_TRENDNET_HOST` unset leaves `--host` empty, which is refused: the agent says `unavailable` once on
+  `APK.audio/System/Protocols/trendnet/incoming/state` (retained) with the reason on `incoming/detail`, and
+  waits; `--once` exits 1 (`say_unavailable`, `src/agent.rs`).
 
 ## Philosophy
 

@@ -15,13 +15,12 @@ cited here, not copied. Paths are under `SRC/apkaudio-trendnet/`.
 | **No socket held between ticks.** A fresh socket per `Session::open`, so a moved neighbour entry cannot leave it deaf. | `Session::open` (`src/snmp.rs:194-213`) |
 | **Secrets off argv.** The community comes from `TRENDNET_COMMUNITY`, else `SNMP_COMMUNITY`, else `public`. | `community()` (`src/agent.rs:103`), `src/main.rs:86-92` |
 | **A fixture is not evidence about hardware.** Stub and loopback test write their own BER and say so. | `examples/stub_snmp_switch.rs`, `tests/loopback_agent.rs` headers |
+| **Nothing to poll is said, not polled.** An empty \`--host\` puts \`unavailable\` and the reason on the module's \`incoming/state\`/\`detail\` once, then waits. | \`say_unavailable\` (\`src/agent.rs:111\`) |
 | **Two binaries, one library.** `trendnet-cli` asks once; `trendnet-agent` is a separate program on the same `snmp::Session`. | `Cargo.toml` `[[bin]]`, `src/lib.rs` |
 
 ## Where the code breaks a rule
 
 - **Silence is not checked.** The poll loop does not call `apk_plugin_runner::tick()`, so a wedged poll is not
   seen as a stall (`src/agent.rs` `run`).
-- **An empty host is not refused.** `APK_TRENDNET_HOST` unset gives `--host ""`, sanitised to `_`; the
-  container publishes `Device/_/state` = unreachable forever instead of stopping.
 - **The real switch's SNMP is unverified** (`TEG-240WS-facts.md`, "Still open"): every passing test measures
   the agent against fixtures.
