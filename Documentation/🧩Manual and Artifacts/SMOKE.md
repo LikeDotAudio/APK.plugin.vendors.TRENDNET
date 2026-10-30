@@ -4,7 +4,7 @@ Is `PLUGIN.TRENDNET` deployed? Written by `.apk.scripts/smoke.py` from the modul
 
 ← [Wiki home](../README.md)
 
-**✅ PASS** — 2/2 checks, since 2026-10-30 12:50 EDT
+**✅ PASS** — 2/2 checks, since 2026-10-30 12:51 EDT
 
 | Check | Target | Result | Detail |
 |---|---|---|---|
@@ -13,4 +13,4 @@ Is `PLUGIN.TRENDNET` deployed? Written by `.apk.scripts/smoke.py` from the modul
 
 Re-run: `python3 .apk.scripts/smoke.py PODS/POD.THICK/PLUGINS/PLUGIN.TRENDNET`
 
-<!-- smoke:sig d4c12fd285ba since 2026-10-30 12:50 EDT -->
+<!-- smoke:sig c07f2dbb8acb since 2026-10-30 12:51 EDT -->
