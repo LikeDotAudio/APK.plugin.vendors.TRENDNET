@@ -154,6 +154,8 @@ fn now_ms() -> i64 {
 /// stays a plain one-shot for cron lines and measurement and never starts the
 /// runner. The per-switch will on `Device/{host}/state` below is unchanged.
 fn main() {
+    // This crate's own name and version into `incoming/api` (PLAN-3407.01).
+    apk_plugin_runner::stamp!();
     let cli = Cli::parse();
     if cli.once {
         let (broker, port) = (cli.broker.clone(), cli.broker_port);
