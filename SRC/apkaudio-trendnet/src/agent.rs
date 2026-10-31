@@ -4,7 +4,8 @@
 //!
 //! WHAT THIS OWNS. One long-lived process for one switch: a broker connection,
 //! a poll interval, and the retained topics under
-//! `APK.audio/System/Protocols/trendnet/Device/{host}/`. It is the thing that
+//! `APK.audio/System/Protocols/trendnet/Device/{deviceId}/`, where the id is
+//! the contract's, from the switch's own hardware address — never its IP. It is the thing that
 //! makes a port going down on the new switch visible to a display that is not
 //! standing in front of the front panel counting LEDs.
 //!
@@ -50,7 +51,7 @@
 //! two processes with two `--host` arguments, so an unreachable one cannot
 //! stall the other inside a shared loop and a supervisor can restart exactly
 //! the one that died. Everything this process says therefore has to carry the
-//! host it is about — see the will below, and PLAN-959.02.
+//! switch it is about — see the will below, and PLAN-959.02.
 
 use apkaudio_contracts::topics::MQTT_DEFAULT_PORT;
 use apkaudio_trendnet::{mib, publish, snmp};
@@ -106,28 +107,32 @@ fn community() -> String {
         .unwrap_or_else(|_| "public".to_string())
 }
 
-/// Nothing to poll under the runner: say so on the bus, retained, and wait —
-/// never return, so the runner does not read a finished agent as a death.
+/// Nothing to poll under the runner: say why on `incoming/detail`, retained,
+/// and wait — never return, so the runner does not read a finished agent as a
+/// death.
+///
+/// DETAIL ONLY. `incoming/state` and its last will belong to the runner's own
+/// session (RP-01): a second will here would put a second owner on the
+/// module's liveness. This session sets no will and drains through
+/// `broker_backoff`, like every other session (RP-08).
 fn say_unavailable(broker: &str, broker_port: u16, why: &str) -> ! {
-    let state = apkaudio_contracts::baremetal_io::module_incoming("trendnet", "state").map(|(t, _)| t);
-    let detail = apkaudio_contracts::baremetal_io::module_incoming("trendnet", "detail").map(|(t, _)| t);
-    if let (Ok(state), Ok(detail)) = (state, detail) {
+    if let Ok((detail, retain)) = apkaudio_contracts::baremetal_io::module_incoming(publish::PROTO, "detail") {
         let mut options = MqttOptions::new(format!("apkaudio-trendnet-unavailable-{}", std::process::id()), broker, broker_port);
         options.set_keep_alive(Duration::from_secs(30));
         if let Some((user, secret)) = apkaudio_contracts::broker_auth::credentials() {
             options.set_credentials(user, secret);
         }
-        options.set_last_will(LastWill::new(&state, "unavailable", QoS::AtLeastOnce, true));
         let (client, mut connection) = Client::new(options, 8);
         let text = format!("{why} — set it in the environment the stack is brought up from, then up-stack this plugin");
-        let _ = client.publish(&detail, QoS::AtLeastOnce, true, text);
-        let _ = client.publish(&state, QoS::AtLeastOnce, true, "unavailable");
-        // the connection must be driven for anything to leave; a broker that is away is retried
-        for event in connection.iter() {
-            if event.is_err() {
-                std::thread::sleep(Duration::from_secs(2));
-            }
-        }
+        let _ = client.publish(&detail, QoS::AtLeastOnce, retain, text);
+        // The connection must be driven for anything to leave; a broker that is
+        // away is retried on the house backoff, and this never ends.
+        apkaudio_contracts::broker_backoff::drain(
+            publish::PROTO,
+            connection.iter(),
+            |e| matches!(e, rumqttc::ConnectionError::ConnectionRefused(_)),
+            |_| {},
+        );
     }
     loop {
         std::thread::sleep(Duration::from_secs(3600));
@@ -152,7 +157,7 @@ fn now_ms() -> i64 {
 /// `trendnet`. The broker is then the runner's (`MQTT_HOST`/`MQTT_PORT`, as for
 /// every plugin); `--broker`/`--broker-port` are read only by `--once`, which
 /// stays a plain one-shot for cron lines and measurement and never starts the
-/// runner. The per-switch will on `Device/{host}/state` below is unchanged.
+/// runner. The per-switch will on `Device/{deviceId}/state` is set in `watch`.
 fn main() {
     // This crate's own name and version into `incoming/api` (PLAN-3407.01).
     apk_plugin_runner::stamp!();
@@ -178,7 +183,7 @@ fn run(cli: Cli, broker: &str, broker_port: u16) {
     // empty host -- and polling "" published `Device/_/state reachable:false`
     // every 30 s, a switch that does not exist reported as down. Refused the
     // way `netgear-agent` refuses a missing password: said on the module's own
-    // state, retained, and the process waits rather than returning into a
+    // detail, retained, and the process waits rather than returning into a
     // restart loop.
     if cli.host.trim().is_empty() {
         let why = "no switch to watch: --host is empty (set APK_TRENDNET_HOST)".to_string();
@@ -189,12 +194,80 @@ fn run(cli: Cli, broker: &str, broker_port: u16) {
         say_unavailable(broker, broker_port, &why);
     }
     let community = community();
+    let timeout = Duration::from_secs(cli.timeout.max(1));
 
+    // WHO IS AT THIS ADDRESS, THEN WATCH IT. The branch on the bus is the
+    // switch's hardware address (RP-12), so it has to be read before anything
+    // is published — and read again on every poll, because a DHCP lease can
+    // hand this address to a different box. A different box is a different
+    // branch: the old one is told it is no longer at this address and the
+    // watch starts over under the new identity.
+    loop {
+        let Some(device_id) = learn_identity(&cli, &community, timeout) else {
+            return;
+        };
+        match watch(&cli, &community, timeout, &device_id, broker, broker_port) {
+            Watched::Finished => return,
+            Watched::Replaced => continue,
+        }
+    }
+}
+
+/// Sleep `--interval`, ticking every [`TICK_WHILE_IDLE`] so a long interval is
+/// a slow poll, never a stall.
+fn nap(cli: &Cli) {
+    let mut left = Duration::from_secs(cli.interval.max(1));
+    while !left.is_zero() {
+        let step = left.min(TICK_WHILE_IDLE);
+        std::thread::sleep(step);
+        left -= step;
+        apk_plugin_runner::tick();
+    }
+}
+
+/// Ask the switch for its hardware address until it answers. `None` only under
+/// `--once`, where one unanswered question is the whole run.
+///
+/// A SWITCH THAT HAS NEVER ANSWERED HAS NO BRANCH. Nothing is published for it:
+/// the only key it could have is the address it was asked at, and an address is
+/// not an identity. What it said goes to stderr, every interval.
+fn learn_identity(cli: &Cli, community: &str, timeout: Duration) -> Option<String> {
+    loop {
+        apk_plugin_runner::tick();
+        let why = match snmp::Session::open(&cli.host, community, timeout)
+            .and_then(|session| mib::hardware_address(&session))
+        {
+            Ok(Some(mac)) => {
+                let id = publish::device_id(&mac);
+                eprintln!("🪪 [TRENDNET] {} is {id}", cli.host);
+                return Some(id);
+            }
+            Ok(None) => "answered SNMP but offered no hardware address (BRIDGE-MIB or ifPhysAddress)".to_string(),
+            Err(why) => why,
+        };
+        eprintln!("{}", serde_json::json!({ "host": cli.host, "error": format!("identity unknown: {why}") }));
+        if cli.once {
+            return None;
+        }
+        nap(cli);
+    }
+}
+
+enum Watched {
+    /// `--once` ran its poll.
+    Finished,
+    /// A different switch answers at this address now.
+    Replaced,
+}
+
+/// One broker session for one identified switch, polled until the run ends or
+/// another switch takes its address.
+fn watch(cli: &Cli, community: &str, timeout: Duration, device_id: &str, broker: &str, broker_port: u16) -> Watched {
     // The client id carries the switch, because several of these run side by
     // side and a shared id makes the broker disconnect all but one in a loop.
     let client_id = format!(
         "apkaudio-trendnet-{}",
-        apkaudio_contracts::topics::sanitize_segment(&cli.host)
+        apkaudio_contracts::topics::sanitize_segment(device_id)
     );
     let mut options = MqttOptions::new(client_id, broker, broker_port);
     options.set_keep_alive(Duration::from_secs(30));
@@ -209,13 +282,14 @@ fn run(cli: Cli, broker: &str, broker_port: u16) {
     // last. PLAN-959.01 measured exactly that race on three `netgear-agent`
     // processes; this is the same move, before it can fire here.
     //
-    // `Device/{host}/state` is where a switch that cannot be read already
+    // `Device/{deviceId}/state` is where a switch that cannot be read already
     // publishes `reachable: false`, so a will there says the same thing in the
     // same shape, on a topic no sibling agent ever writes. The switch's other
     // leaves stay retained: what stopped being true is that anybody is asking,
-    // not what the port table last said.
-    if let Ok(topic) = publish::device_topic(&cli.host, "state") {
-        let payload = publish::unreachable(&cli.host, now_ms(), "last will: agent process exited")
+    // not what the port table last said. The module's own `incoming/state`
+    // will is the runner's, not this one.
+    if let Ok(topic) = publish::device_topic(device_id, "state") {
+        let payload = publish::unreachable(device_id, &cli.host, now_ms(), "last will: agent process exited")
             .to_string();
         options.set_last_will(LastWill::new(topic, payload, QoS::AtLeastOnce, true));
     }
@@ -231,7 +305,7 @@ fn run(cli: Cli, broker: &str, broker_port: u16) {
     });
 
     eprintln!(
-        "🔀 [TRENDNET] {} -> {}:{} {}",
+        "🔀 [TRENDNET] {} ({device_id}) -> {}:{} {}",
         cli.host,
         broker,
         broker_port,
@@ -244,32 +318,29 @@ fn run(cli: Cli, broker: &str, broker_port: u16) {
     // wedged on a switch is a restart rather than a process reading "alive"
     // that polls nothing; a long `--interval` is a slow poll, not a stall.
     // Under `--once` there is no runner and a tick is an unread store.
-    let timeout = Duration::from_secs(cli.timeout.max(1));
-    loop {
+    let outcome = loop {
         apk_plugin_runner::tick();
-        poll_once(&client, &cli.host, &community, timeout);
+        let seen = poll_once(&client, device_id, &cli.host, community, timeout);
         apk_plugin_runner::tick();
+        if let Some(other) = seen.filter(|other| other != device_id) {
+            let why = format!("{} now answers as {other}; this switch is no longer at that address", cli.host);
+            eprintln!("🔁 [TRENDNET] {why}");
+            send(&client, device_id, "state", publish::unreachable(device_id, &cli.host, now_ms(), &why));
+            break Watched::Replaced;
+        }
         if cli.once {
-            break;
+            break Watched::Finished;
         }
-        let mut left = Duration::from_secs(cli.interval.max(1));
-        while !left.is_zero() {
-            let nap = left.min(TICK_WHILE_IDLE);
-            std::thread::sleep(nap);
-            left -= nap;
-            apk_plugin_runner::tick();
-        }
-    }
+        nap(cli);
+    };
 
-    // `Agent/state` ends this run at `unavailable`, and that is the LAST WILL
-    // firing rather than a clean goodbye — the same measured behaviour
-    // `netgear-agent` records. It is the honest answer for both shapes: after a
-    // `--once` run nobody is asking this switch anything, and after a killed
-    // daemon nobody is either. The switch's own leaves stay retained
-    // underneath: what stopped being true is that an agent is watching, not
-    // what the switch last said.
+    // A clean disconnect, so the will does not fire: what was true is on the
+    // switch's `state` already. After `--once` that is the last poll's answer —
+    // nobody is asking this switch anything any more, and the leaves stay
+    // retained underneath; after a replacement it is the line just above.
     let _ = client.disconnect();
     std::thread::sleep(Duration::from_millis(500));
+    outcome
 }
 
 /// One socket, two required reads plus one optional, and three or four retained
@@ -280,7 +351,11 @@ fn run(cli: Cli, broker: &str, broker_port: u16) {
 /// view, not a dead one, and dropping the good leaf because of the other is how
 /// a display goes blank for a reason nobody can see. The failures land in
 /// `state`.
-fn poll_once(client: &Client, host: &str, community: &str, timeout: Duration) {
+///
+/// Returns the identity the switch at `host` answered with on this poll, so the
+/// caller can tell when a different box has taken the address; `None` when that
+/// one question went unanswered.
+fn poll_once(client: &Client, device_id: &str, host: &str, community: &str, timeout: Duration) -> Option<String> {
     let at = now_ms();
 
     // Opened per tick rather than held: a `connect`ed UDP socket caches a route
@@ -291,10 +366,18 @@ fn poll_once(client: &Client, host: &str, community: &str, timeout: Duration) {
         Ok(session) => session,
         Err(why) => {
             eprintln!("❌ [TRENDNET] {host}: {why}");
-            send(client, host, "state", publish::unreachable(host, at, &why));
-            return;
+            send(client, device_id, "state", publish::unreachable(device_id, host, at, &why));
+            return None;
         }
     };
+
+    // Still the same switch? Asked first, so a box that took the address is
+    // never published under the identity of the one that left.
+    apk_plugin_runner::tick();
+    let seen = mib::hardware_address(&session).ok().flatten().map(|mac| publish::device_id(&mac));
+    if seen.as_deref().is_some_and(|other| other != device_id) {
+        return seen;
+    }
 
     let required: [(&str, fn(&snmp::Session) -> Result<Value, String>); 2] =
         [("device", mib::device), ("ports", mib::ports)];
@@ -306,7 +389,7 @@ fn poll_once(client: &Client, host: &str, community: &str, timeout: Duration) {
         apk_plugin_runner::tick();
         match read(&session) {
             Ok(body) => {
-                send(client, host, leaf, publish::envelope(host, leaf, at, body));
+                send(client, device_id, leaf, publish::envelope(device_id, host, leaf, at, body));
                 published.push(leaf);
             }
             Err(why) => {
@@ -324,7 +407,7 @@ fn poll_once(client: &Client, host: &str, community: &str, timeout: Duration) {
     apk_plugin_runner::tick();
     match mib::vlans(&session) {
         Ok(Some(body)) => {
-            send(client, host, "vlans", publish::envelope(host, "vlans", at, body));
+            send(client, device_id, "vlans", publish::envelope(device_id, host, "vlans", at, body));
             published.push("vlans");
         }
         Ok(None) => {}
@@ -340,9 +423,9 @@ fn poll_once(client: &Client, host: &str, community: &str, timeout: Duration) {
     // fault on the display rather than on the switch.
     if published.is_empty() {
         let why = first_failure.unwrap_or_else(|| "no leaf could be read".to_string());
-        send(client, host, "state", publish::unreachable(host, at, &why));
+        send(client, device_id, "state", publish::unreachable(device_id, host, at, &why));
     } else {
-        send(client, host, "state", publish::reachable(host, at, &published));
+        send(client, device_id, "state", publish::reachable(device_id, host, at, &published));
     }
 
     // NO `agent_state::AgentReport` HERE, and that is the same ruling as the
@@ -361,17 +444,19 @@ fn poll_once(client: &Client, host: &str, community: &str, timeout: Duration) {
     // without a tally beside it. The distinction the tally protected — a switch
     // with no Q-BRIDGE-MIB is fully read, not partly read — survives because
     // `vlans` is simply absent from that list rather than counted against it.
+
+    seen
 }
 
 /// Retained, always — see `publish.rs`'s header for why. A topic that cannot be
 /// built is a programming error rather than a switch problem, so it is said out
 /// loud instead of dropped.
-fn send(client: &Client, host: &str, leaf: &str, payload: Value) {
-    match publish::device_topic(host, leaf) {
+fn send(client: &Client, device_id: &str, leaf: &str, payload: Value) {
+    match publish::device_topic(device_id, leaf) {
         Ok(topic) => {
             let _ = client.publish(topic, QoS::AtLeastOnce, true, payload.to_string());
         }
-        Err(e) => eprintln!("❌ [TRENDNET] cannot address {host}/{leaf}: {e}"),
+        Err(e) => eprintln!("❌ [TRENDNET] cannot address {device_id}/{leaf}: {e}"),
     }
 }
 
@@ -419,8 +504,25 @@ mod tests {
             );
         }
         assert!(
-            code.contains("publish::device_topic(&cli.host, \"state\")"),
+            code.contains("publish::device_topic(device_id, \"state\")"),
             "the last will must fire on this switch's own state topic",
         );
+    }
+
+    /// The module's `incoming/state` and its will are the runner's (RP-01):
+    /// the extra session that says why there is nothing to poll publishes
+    /// `detail` only, sets no will, and reconnects on the house backoff (RP-08).
+    #[test]
+    fn the_unavailable_session_owns_no_state_and_backs_off() {
+        let (code, _) = AGENT_RS.split_once("#[cfg(test)]").expect("one test module");
+        let body = code
+            .split_once("fn say_unavailable")
+            .and_then(|(_, rest)| rest.split_once("\nfn "))
+            .map(|(body, _)| body)
+            .expect("say_unavailable is here");
+        let body: String = body.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+        assert!(!body.contains("set_last_will"), "a second will on the module's state");
+        assert!(!body.contains("\"state\""), "the module's state is the runner's to say");
+        assert!(body.contains("broker_backoff::drain"), "a session with no backoff");
     }
 }

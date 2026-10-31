@@ -37,29 +37,33 @@ exit, without the runner; only then are `--broker` / `--broker-port` read). The 
 
 | Topic | Kept? | What |
 |---|---|---|
-| `APK.audio/System/Protocols/trendnet/Device/{host}/state` | retained | `reachable` + which leaves were read, or `reachable: false` + why; also the per-switch last will |
-| `…/Device/{host}/device` | retained | the system group as one object |
-| `…/Device/{host}/ports` | retained | the interface table, decoded rows per `SWITCH_PORTS_ROW.md` (`src/mib.rs` `COLUMNS`) |
-| `…/Device/{host}/vlans` | retained | Q-BRIDGE static VLANs — absent, not empty, when the switch does not implement it |
+| `APK.audio/System/Protocols/trendnet/Device/{deviceId}/state` | retained | `reachable` + which leaves were read, or `reachable: false` + why; also the per-switch last will |
+| `…/Device/{deviceId}/device` | retained | the system group as one object |
+| `…/Device/{deviceId}/ports` | retained | the interface table, decoded rows per `SWITCH_PORTS_ROW.md` (`src/mib.rs` `COLUMNS`) |
+| `…/Device/{deviceId}/vlans` | retained | Q-BRIDGE static VLANs — absent, not empty, when the switch does not implement it |
 | `APK.audio/System/Protocols/trendnet/config`, `/incoming/…`, `/outgoing/selftest[_run]` | per the runner | `apk-plugin-runner` |
 
-`{host}` is the `--host` value through `sanitize_segment`. `SRC/apkaudio-trendnet/config.ini` holds no key either
-binary reads; the runner publishes it as the module's description.
+`{deviceId}` is the contract id `identity::device_id_for("trendnet", mac)` through `sanitize_segment`
+(`trendnet_00_14_D1_1E_A0_5F` for the bench unit), where the MAC is the switch's `dot1dBaseBridgeAddress`, else its
+first real `ifPhysAddress` (`mib::hardware_address`) — never the IP, which is a DHCP lease. Every envelope carries
+`deviceId` and `host`. A switch that has never answered has no id and nothing is published for it (stderr says
+why); a different MAC at the same address is a different switch, and the old branch's `state` says it left.
+`SRC/apkaudio-trendnet/config.ini` holds one key, `topic_publish`, which the shell reads; neither binary reads it.
 
 ## When something goes wrong
 
-- A switch that does not answer is a fact, published: `state` says `reachable: false` and why. The agent keeps
-  polling.
+- A known switch that stops answering is a fact, published: `state` says `reachable: false` and why. The agent
+  keeps polling.
 - One read failing does not abort the tick: a switch that answers the system group and refuses the interface
   table still has its `device` leaf published, and the failure lands in `state` (`poll_once`).
 - No Q-BRIDGE-MIB is silent, not a fault: `vlans` is simply not published.
 - The UDP socket is opened per tick, so a moved neighbour entry cannot leave the agent quietly deaf.
-- The broker going away is paced by `broker_backoff`; the will on `Device/{host}/state` says the agent is gone.
+- The broker going away is paced by `broker_backoff`; the will on `Device/{deviceId}/state` says the agent is gone.
 - The loop calls `apk_plugin_runner::tick()` before each poll, per leaf read and every 15 s between polls, so a
   poll wedged past `APK_PLUGIN_STALL_SECS` (120 s) is a runner exit and a restart.
-- `APK_TRENDNET_HOST` unset leaves `--host` empty, which is refused: the agent says `unavailable` once on
-  `APK.audio/System/Protocols/trendnet/incoming/state` (retained) with the reason on `incoming/detail`, and
-  waits; `--once` exits 1 (`say_unavailable`, `src/agent.rs`).
+- `APK_TRENDNET_HOST` unset leaves `--host` empty, which is refused: the agent puts the reason on
+  `APK.audio/System/Protocols/trendnet/incoming/detail` (retained) and waits; `incoming/state` and its will stay
+  the runner's. `--once` exits 1 (`say_unavailable`, `src/agent.rs`).
 
 ## Philosophy
 

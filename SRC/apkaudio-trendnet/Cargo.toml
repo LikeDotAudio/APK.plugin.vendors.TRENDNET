@@ -17,7 +17,7 @@ edition = "2024"
 # TWO BINARIES AND ONE LIBRARY, the same split `apkaudio-netgear` states its
 # reason for. `trendnet-cli` asks one question and exits; `trendnet-agent` holds
 # a socket and puts what it hears on the DataBus under
-# `APK.audio/System/Protocols/trendnet/Device/{host}/`. They share `src/lib.rs`
+# `APK.audio/System/Protocols/trendnet/Device/{deviceId}/`. They share `src/lib.rs`
 # so both reach the wire through the SAME `snmp::Session`.
 #
 # HOW ITS config.ini REACHES THE BUS. No folder walk does it any more:

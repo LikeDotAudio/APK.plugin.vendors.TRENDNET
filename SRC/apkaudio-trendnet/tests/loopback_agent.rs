@@ -613,3 +613,40 @@ fn the_wrong_community_is_indistinguishable_from_an_agent_that_is_not_there() {
         .expect_err("the fixture drops a request it will not answer");
     assert!(why.contains("No answer"), "{why}");
 }
+
+// ── identity: the switch is its hardware address ───────────────────────────
+
+/// `dot1dBaseBridgeAddress` answered is the identity, whatever the interfaces
+/// say — it is the MAC the switch's own web UI prints.
+#[test]
+fn the_bridge_address_is_the_identity() {
+    let mut rows = mib_two_only();
+    rows.extend([
+        (oid("1.3.6.1.2.1.17.1.1.0"), Cell::Bytes(vec![0x00, 0x14, 0xd1, 0x1e, 0xa0, 0x5f])),
+        (oid("1.3.6.1.2.1.2.2.1.6.1"), Cell::Bytes(vec![0x00, 0x14, 0xd1, 0x1e, 0xa0, 0x60])),
+    ]);
+    let agent = Agent::serving(rows);
+    let mac = mib::hardware_address(&agent.session()).expect("the agent answers");
+    assert_eq!(mac.as_deref(), Some("00:14:D1:1E:A0:5F"));
+}
+
+/// No BRIDGE-MIB: the lowest interface with a REAL address, skipping the
+/// empty one a logical interface answers.
+#[test]
+fn without_bridge_mib_the_first_real_interface_address_is_the_identity() {
+    let mut rows = mib_two_only();
+    rows.extend([
+        (oid("1.3.6.1.2.1.2.2.1.6.1"), Cell::Bytes(vec![])),
+        (oid("1.3.6.1.2.1.2.2.1.6.2"), Cell::Bytes(vec![0x00, 0x14, 0xd1, 0x1e, 0xa0, 0x61])),
+    ]);
+    let agent = Agent::serving(rows);
+    let mac = mib::hardware_address(&agent.session()).expect("the agent answers");
+    assert_eq!(mac.as_deref(), Some("00:14:D1:1E:A0:61"));
+}
+
+/// An agent with neither has no identity — `None`, not an address to key by.
+#[test]
+fn an_agent_with_no_hardware_address_has_no_identity() {
+    let agent = Agent::serving(mib_two_only());
+    assert_eq!(mib::hardware_address(&agent.session()).expect("the agent answers"), None);
+}

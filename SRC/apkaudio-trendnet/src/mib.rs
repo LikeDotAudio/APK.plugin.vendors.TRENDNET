@@ -128,6 +128,16 @@ const PORT_PVID: &[u32] = &[1, 3, 6, 1, 2, 1, 17, 7, 1, 4, 5, 1, 1];
 /// The mapping is walked and published so nobody has to guess.
 const PORT_IFINDEX: &[u32] = &[1, 3, 6, 1, 2, 1, 17, 1, 4, 1, 2];
 
+/// `dot1dBaseBridgeAddress`, BRIDGE-MIB (RFC 4188) `1.3.6.1.2.1.17.1.1.0` --
+/// the switch's own MAC, the one its web UI prints as "MAC Address". It is the
+/// identity [`hardware_address`] reads first: the address on `--host` is a DHCP
+/// lease on this bench (TEG-240WS-facts.md), and a re-lease moves it.
+const BRIDGE_ADDRESS: &[u32] = &[1, 3, 6, 1, 2, 1, 17, 1, 1, 0];
+
+/// `ifPhysAddress`, IF-MIB -- the fallback identity when BRIDGE-MIB is absent:
+/// the first interface (lowest `ifIndex`) carrying a real hardware address.
+const IF_PHYS_ADDRESS: &[u32] = &[1, 3, 6, 1, 2, 1, 2, 2, 1, 6];
+
 /// The system group, `1.3.6.1.2.1.1.<n>.0`, plus `ifNumber`.
 ///
 /// Scalars, so `.0` is written out: a GET of `sysDescr` without its instance
@@ -301,6 +311,36 @@ pub fn device(session: &Session) -> Result<Value, String> {
         out.insert("notImplemented".into(), json!(missing));
     }
     Ok(Value::Object(out))
+}
+
+/// The switch's hardware address, `AA:BB:CC:DD:EE:FF`, which is what this
+/// crate keys a switch by on the bus -- never the IP it was reached at.
+///
+/// `dot1dBaseBridgeAddress` first, then the lowest-`ifIndex` `ifPhysAddress`
+/// that is a real address. `Ok(None)` is a switch that answered and offered
+/// neither; `Err` is a switch that did not answer at all.
+pub fn hardware_address(session: &Session) -> Result<Option<String>, String> {
+    let bridge = session.get(BRIDGE_ADDRESS)?;
+    if let Some(mac) = usable_mac(&bridge.value) {
+        return Ok(Some(mac));
+    }
+    let rows = session.walk(IF_PHYS_ADDRESS, MAX_ROWS)?;
+    Ok(rows.iter().find_map(|binding| usable_mac(&binding.value)))
+}
+
+/// Six bytes that are neither all zero nor all ones -- what a logical
+/// interface or an unset field answers -- as upper-case colon hex.
+pub fn usable_mac(value: &snmp::Value) -> Option<String> {
+    match value {
+        snmp::Value::Bytes(bytes)
+            if bytes.len() == 6
+                && bytes.iter().any(|b| *b != 0)
+                && bytes.iter().any(|b| *b != 0xff) =>
+        {
+            Some(snmp::hex_colons(bytes))
+        }
+        _ => None,
+    }
 }
 
 /// The interface table as one array, one object per interface.
@@ -631,6 +671,18 @@ mod tests {
 
     fn column(key: &str) -> &'static Column {
         COLUMNS.iter().find(|c| c.key == key).expect("no such column")
+    }
+
+    /// The bench unit's own MAC is an identity; a logical interface's empty,
+    /// zero or broadcast answer is not.
+    #[test]
+    fn only_a_real_hardware_address_is_an_identity() {
+        let bench = Raw::Bytes(vec![0x00, 0x14, 0xd1, 0x1e, 0xa0, 0x5f]);
+        assert_eq!(usable_mac(&bench).as_deref(), Some("00:14:D1:1E:A0:5F"));
+        assert_eq!(usable_mac(&Raw::Bytes(vec![])), None);
+        assert_eq!(usable_mac(&Raw::Bytes(vec![0; 6])), None);
+        assert_eq!(usable_mac(&Raw::Bytes(vec![0xff; 6])), None);
+        assert_eq!(usable_mac(&Raw::NoSuchObject), None);
     }
 
     /// The shape a display is written against: one row per interface, in

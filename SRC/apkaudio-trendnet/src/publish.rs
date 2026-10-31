@@ -17,24 +17,26 @@
 //! `Device/` is the path head `apkaudio-netgear`, `apkaudio-visa` and
 //! `apkaudio-ptp` already use for a thing on the far end of a wire.
 //!
-//! WHY THE HOST IS SANITISED AND NOT VALIDATED. `10.201.100.190` is not a legal
-//! topic level -- `is_segment` is `[A-Za-z0-9_-]+` -- so a raw host would parse
-//! back as `unknown` and no family would ever be asserted about it. It is
-//! coerced by the one house sanitiser rather than rejected, because refusing to
-//! publish a switch whose address contains a dot would refuse every switch
-//! there is.
+//! KEYED BY IDENTITY, NEVER BY ADDRESS. The level under `Device/` is the
+//! contract's device id (`identity::device_id_for`) built from the switch's own
+//! hardware address (`mib::hardware_address`), so a DHCP re-lease does not move
+//! a switch to a new branch and a new switch at an old address does not inherit
+//! the old one's leaves. The id (`trendnet:00:14:D1:1E:A0:5F`) carries `:`,
+//! which is not a legal topic level, so it is coerced by the one house
+//! sanitiser (`trendnet_00_14_D1_1E_A0_5F`); every envelope carries the id and
+//! the host it was reached at unmodified, so nobody reverses the coercion.
 //!
 //! WHY EVERY LEAF IS RETAINED. A port that is down stays down while this agent
 //! is not running, and a display that opens an hour later must be told the last
 //! thing the switch actually said rather than nothing at all.
 //!
-//! ONE HOST, ONE TOPIC BRANCH -- AND `apkaudio-netgear` IS A SIBLING, NOT A
+//! ONE SWITCH, ONE TOPIC BRANCH -- AND `apkaudio-netgear` IS A SIBLING, NOT A
 //! RIVAL. The two crates publish under different protocol tokens, so a bench
 //! carrying both a TEG-240WS and an M4350 has two branches and no collision,
-//! even if somebody ever gives the two switches the same address on different
-//! VLANs.
+//! even if the two switches ever share an address on different VLANs.
 
-use apkaudio_contracts::topics::{is_segment, sanitize_segment, TopicError, ROOT};
+use apkaudio_contracts::identity::device_id_for;
+use apkaudio_contracts::topics::{is_segment, protocols, sanitize_segment, TopicError, ROOT};
 use serde_json::{json, Value};
 
 /// The protocol token this crate is addressed by, and it is not a free choice:
@@ -63,19 +65,30 @@ pub const DEVICE_HEAD: &str = "Device";
 /// a switch half-read.
 pub const LEAVES: [&str; 4] = ["state", "device", "ports", "vlans"];
 
-/// `APK.audio/System/Protocols/trendnet/Device/{host}/{leaf}`.
+/// The make every id is derived with -- the third input of the contract rule,
+/// used only if a switch ever offered no hardware address (it never reaches
+/// here then: no address, no id, nothing published).
+pub const MAKE: &str = "TRENDnet";
+
+/// The contract's device id for the switch whose hardware address is `mac`.
+pub fn device_id(mac: &str) -> String {
+    device_id_for(PROTO, None, Some(mac), Some(MAKE), None)
+}
+
+/// `APK.audio/System/Protocols/trendnet/Device/{deviceId}/{leaf}`, built by
+/// the contract's protocols builder.
 ///
-/// `host` is coerced, `leaf` is not: a leaf is a literal from [`LEAVES`] and a
-/// leaf that needed coercing would be a typo, not an address.
-pub fn device_topic(host: &str, leaf: &str) -> Result<String, TopicError> {
-    let segment = sanitize_segment(host);
+/// `device_id` is coerced, `leaf` is not: a leaf is a literal from [`LEAVES`]
+/// and a leaf that needed coercing would be a typo, not an address.
+pub fn device_topic(device_id: &str, leaf: &str) -> Result<String, TopicError> {
+    let segment = sanitize_segment(device_id);
     if !is_segment(&segment) {
-        return Err(TopicError { what: "switch host", value: host.to_string() });
+        return Err(TopicError { what: "switch device id", value: device_id.to_string() });
     }
     if !is_segment(leaf) {
         return Err(TopicError { what: "switch leaf", value: leaf.to_string() });
     }
-    Ok(format!("{ROOT}/System/Protocols/{PROTO}/{DEVICE_HEAD}/{segment}/{leaf}"))
+    protocols(PROTO, &[DEVICE_HEAD, &segment, leaf])
 }
 
 /// Every switch, every leaf — what a display subscribes to.
@@ -86,8 +99,9 @@ pub fn device_wildcard() -> String {
 /// The one envelope. `data` is what `mib.rs` built, UNMODIFIED, so a consumer
 /// of this topic reads exactly what a consumer of `trendnet-cli`'s stdout
 /// reads. Rewriting it here would be a second dialect of the same switch.
-pub fn envelope(host: &str, leaf: &str, at_ms: i64, data: Value) -> Value {
+pub fn envelope(device_id: &str, host: &str, leaf: &str, at_ms: i64, data: Value) -> Value {
     json!({
+        "deviceId": device_id,
         "host": host,
         "leaf": leaf,
         "at": apkaudio_contracts::time::iso_from_unix_ms(at_ms),
@@ -101,8 +115,9 @@ pub fn envelope(host: &str, leaf: &str, at_ms: i64, data: Value) -> Value {
 /// What the agent says about one switch it could not read. Published to the
 /// `state` leaf so a stale `ports` table is never the newest thing on the bus
 /// about a switch that has gone away.
-pub fn unreachable(host: &str, at_ms: i64, why: &str) -> Value {
+pub fn unreachable(device_id: &str, host: &str, at_ms: i64, why: &str) -> Value {
     json!({
+        "deviceId": device_id,
         "host": host,
         "leaf": "state",
         "at": apkaudio_contracts::time::iso_from_unix_ms(at_ms),
@@ -115,8 +130,9 @@ pub fn unreachable(host: &str, at_ms: i64, why: &str) -> Value {
 }
 
 /// What it says when the switch answered and the leaves below it are fresh.
-pub fn reachable(host: &str, at_ms: i64, leaves: &[&str]) -> Value {
+pub fn reachable(device_id: &str, host: &str, at_ms: i64, leaves: &[&str]) -> Value {
     json!({
+        "deviceId": device_id,
         "host": host,
         "leaf": "state",
         "at": apkaudio_contracts::time::iso_from_unix_ms(at_ms),
@@ -135,17 +151,20 @@ mod tests {
 
     /// No contracts change is needed, because the grammar already parses this.
     /// If this ever fails, a family really does have to be declared.
+    /// The bench TEG-240WS, by the MAC its web UI printed (TEG-240WS-facts.md).
+    const BENCH_MAC: &str = "00:14:D1:1E:A0:5F";
+
     #[test]
     fn parses_as_the_protocols_family() {
-        let topic = device_topic("10.201.100.190", "ports").unwrap();
+        let topic = device_topic(&device_id(BENCH_MAC), "ports").unwrap();
         assert_eq!(
             topic,
-            "APK.audio/System/Protocols/trendnet/Device/10_201_100_190/ports"
+            "APK.audio/System/Protocols/trendnet/Device/trendnet_00_14_D1_1E_A0_5F/ports"
         );
         match parse(&topic) {
             ParsedTopic::Protocols { proto, path } => {
                 assert_eq!(proto, "trendnet");
-                assert_eq!(path, vec!["Device", "10_201_100_190", "ports"]);
+                assert_eq!(path, vec!["Device", "trendnet_00_14_D1_1E_A0_5F", "ports"]);
             }
             other => panic!("{topic} parsed as {other:?}, not the Protocols family"),
         }
@@ -155,7 +174,7 @@ mod tests {
     #[test]
     fn every_leaf_parses() {
         for leaf in LEAVES {
-            let topic = device_topic("10.201.100.190", leaf).unwrap();
+            let topic = device_topic(&device_id(BENCH_MAC), leaf).unwrap();
             assert!(
                 matches!(parse(&topic), ParsedTopic::Protocols { .. }),
                 "{topic} is not in the Protocols family"
@@ -179,8 +198,8 @@ mod tests {
     #[test]
     fn the_optional_leaf_is_addressed_like_the_rest() {
         assert_eq!(
-            device_topic("10.201.100.190", "vlans").unwrap(),
-            "APK.audio/System/Protocols/trendnet/Device/10_201_100_190/vlans"
+            device_topic(&device_id(BENCH_MAC), "vlans").unwrap(),
+            "APK.audio/System/Protocols/trendnet/Device/trendnet_00_14_D1_1E_A0_5F/vlans"
         );
     }
 
@@ -189,21 +208,24 @@ mod tests {
     /// than a partial one.
     #[test]
     fn a_switch_without_q_bridge_publishes_three_and_says_so() {
-        let up = reachable("10.201.100.190", 1_757_000_000_000, &["device", "ports"]);
+        let up = reachable(&device_id(BENCH_MAC), "10.201.100.190", 1_757_000_000_000, &["device", "ports"]);
         assert_eq!(up["published"], json!(["device", "ports"]));
         assert_ne!(up["published"], json!(LEAVES));
     }
 
-    /// A raw dotted address would parse `unknown`; the sanitiser is what stops
-    /// that. `host:port` is how a stub or a non-default agent port arrives.
+    /// The id is the contract's (`identity::device_id_for`), from the MAC, so
+    /// the same switch is the same branch at any address; the `:` the id
+    /// carries is coerced to a legal level rather than rejected.
     #[test]
-    fn a_dotted_address_is_coerced_not_rejected() {
-        assert!(!is_segment("10.201.100.190"));
-        assert!(device_topic("10.201.100.190", "device").is_ok());
+    fn the_branch_is_the_hardware_address_not_the_ip() {
+        assert_eq!(device_id(BENCH_MAC), "trendnet:00:14:D1:1E:A0:5F");
         assert_eq!(
-            device_topic("127.0.0.1:16100", "state").unwrap(),
-            "APK.audio/System/Protocols/trendnet/Device/127_0_0_1_16100/state"
+            device_id(BENCH_MAC),
+            apkaudio_contracts::identity::device_id_for("trendnet", None, Some(BENCH_MAC), Some("TRENDnet"), None)
         );
+        assert!(!is_segment(&device_id(BENCH_MAC)));
+        let topic = device_topic(&device_id(BENCH_MAC), "state").unwrap();
+        assert!(!topic.contains("44_44_44_155") && !topic.contains("10_201"), "{topic} is keyed by an address");
     }
 
     /// A host that sanitises to nothing must not silently address the topic one
@@ -217,8 +239,9 @@ mod tests {
     #[test]
     fn the_envelope_carries_the_body_unmodified() {
         let body = json!({ "count": 26, "ports": [{ "ifIndex": 1 }] });
-        let wrapped = envelope("10.201.100.190", "ports", 1_757_000_000_000, body.clone());
+        let wrapped = envelope(&device_id(BENCH_MAC), "10.201.100.190", "ports", 1_757_000_000_000, body.clone());
         assert_eq!(wrapped["data"], body);
+        assert_eq!(wrapped["deviceId"], "trendnet:00:14:D1:1E:A0:5F");
         assert_eq!(wrapped["host"], "10.201.100.190");
         assert_eq!(wrapped["atMs"], 1_757_000_000_000i64);
         assert_eq!(wrapped["source"], "apkaudio-trendnet");
@@ -229,6 +252,6 @@ mod tests {
     #[test]
     fn the_branch_is_this_vendors_own() {
         assert_eq!(device_wildcard(), "APK.audio/System/Protocols/trendnet/Device/+/+");
-        assert!(!device_topic("10.0.0.1", "ports").unwrap().contains("netgear"));
+        assert!(!device_topic(&device_id(BENCH_MAC), "ports").unwrap().contains("netgear"));
     }
 }
