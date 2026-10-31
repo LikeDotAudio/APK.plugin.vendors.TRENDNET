@@ -10,7 +10,7 @@ It reads a TRENDnet web-smart switch (written against the TEG-240WS) over SNMPv2
 ## Context map
 | Talks to | How (topic / endpoint / file / import) | Relationship |
 |---|---|---|
-| APK.plugin.SDK (`apk-plugin-runner`, `apkaudio-contracts`) | git tag `sdk-v0.5`; `contracts::topics::{sanitize_segment, is_segment, parse, ROOT}`, `broker_auth` | Conformist to Published Language |
+| APK.plugin.SDK (`apk-plugin-runner`, `apkaudio-contracts`) | git tag `sdk-v0.7`; `contracts::topics::{sanitize_segment, is_segment, parse, ROOT}`, `broker_auth` | Conformist to Published Language |
 | DISCOVERY.Engine | compose `extends:` `plugin-base.yml` (`plugin-bridge`), workspace member, shared image | Customer |
 | The switch | UDP 161, SNMPv2c GET/GETNEXT through its own BER codec (`src/snmp.rs`) | Anti-Corruption Layer |
 | Bus | `APK.audio/System/Protocols/trendnet/Device/{deviceId}/{ports,vlans,state,…}` retained, `deviceId` from the switch MAC, `schemaVersion` on every document | Published Language |
@@ -22,7 +22,7 @@ It reads a TRENDnet web-smart switch (written against the TEG-240WS) over SNMPv2
 | Coupling & Cohesion | 3 | Clean SDK- and LIB-tag dependencies; the compose `extends`/volume include is the house pattern; only the MIB of the vendor files is in git (the rest in a gitignored archive with a README). |
 | Boundary Integrity | 3 | SNMP behind `snmp::Session`; topics contract-built and keyed by the switch MAC; the broker session is the runner's. |
 | Duplication Control | 3 | Roles of the three SNMP crates decided; one TLV reader; OIDs through LIB.SNMP's `Oid` (`snmp-v0.2.0`). |
-| Testing & Contracts | 3 | 54 tests including an in-process SNMP fixture, OID vectors shared with LIB.SNMP, topic parse-back, schema version, SDK CI at `@sdk-v0.5`. |
+| Testing & Contracts | 3 | 54 tests including an in-process SNMP fixture, OID vectors shared with LIB.SNMP, topic parse-back, schema version, SDK CI at `@sdk-v0.7`. |
 | Change management | 2 | SDK pinned by tag, CI pinned, documents carry `schemaVersion`. Never verified on the real switch. |
 Score key: 3 meets the standard · 2 minor gaps · 1 significant gaps · 0 absent / violated.
 
