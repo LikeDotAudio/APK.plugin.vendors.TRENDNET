@@ -338,41 +338,9 @@ fn encode_integer(value: i64) -> Vec<u8> {
     bytes[start..].to_vec()
 }
 
-/// The BER form of an OID: the first two arcs share one byte, every arc after
-/// them is base-128 with the continuation bit set on all but the last septet.
+/// The BER form of an OID — LIB.SNMP's `Oid::to_ber`, the house codec.
 fn encode_oid(oid: &[u32]) -> Vec<u8> {
-    let mut out = Vec::new();
-    if oid.len() < 2 {
-        // Not reachable from this crate -- every OID here is a constant in
-        // `mib.rs` -- but a one-arc OID must not silently encode as nothing.
-        for arc in oid {
-            push_base128(&mut out, *arc);
-        }
-        return out;
-    }
-    push_base128(&mut out, oid[0] * 40 + oid[1]);
-    for arc in &oid[2..] {
-        push_base128(&mut out, *arc);
-    }
-    out
-}
-
-fn push_base128(out: &mut Vec<u8>, value: u32) {
-    let mut septets = [0u8; 5];
-    let mut count = 0;
-    let mut remaining = value;
-    loop {
-        septets[count] = (remaining & 0x7F) as u8;
-        count += 1;
-        remaining >>= 7;
-        if remaining == 0 {
-            break;
-        }
-    }
-    for index in (0..count).rev() {
-        let last = index == 0;
-        out.push(if last { septets[index] } else { septets[index] | 0x80 });
-    }
+    apkaudio_snmp::Oid::from(oid).to_ber()
 }
 
 /// A whole SNMPv2c request datagram for exactly one varbind.
@@ -480,47 +448,11 @@ fn read_unsigned(body: &[u8]) -> Result<u64, String> {
     Ok(value)
 }
 
-/// The arcs of a BER OID body. Every sub-identifier is read as base-128
-/// FIRST, and only then is the first one split into two arcs (X.690 §8.19.4):
-/// a first sub-identifier can itself be several bytes — `2.999` is
-/// `0x88 0x37` — which reading byte 0 as `arc0*40 + arc1` mis-split. Same
-/// rule and vectors as LIB.SNMP's `Oid::from_ber`, which this crate will take
-/// once LIB.SNMP is published standalone (test `oids_decode_as_lib_snmp_does`).
+/// The arcs of a BER OID body — LIB.SNMP's `Oid::from_ber` (X.690 §8.19.4:
+/// every sub-identifier is read before the first is split, so a multi-byte
+/// first one such as `2.999` reads back right).
 fn read_oid(body: &[u8]) -> Result<Oid, String> {
-    if body.is_empty() {
-        return Err("An empty OID".to_string());
-    }
-    let mut subids: Vec<u64> = Vec::new();
-    let mut accumulator: u64 = 0;
-    let mut pending = false;
-    for byte in body {
-        accumulator = (accumulator << 7) | u64::from(byte & 0x7F);
-        // The first sub-identifier carries up to 80 more than an arc.
-        if accumulator > u64::from(u32::MAX) + 80 {
-            return Err("An OID arc overflows 32 bits".to_string());
-        }
-        pending = true;
-        if byte & 0x80 == 0 {
-            subids.push(accumulator);
-            accumulator = 0;
-            pending = false;
-        }
-    }
-    if pending {
-        return Err("An OID ends mid-arc".to_string());
-    }
-    let first = subids[0];
-    let (a, b) = match first {
-        0..=39 => (0, first),
-        40..=79 => (1, first - 40),
-        _ => (2, first - 80),
-    };
-    let arc = |v: u64| u32::try_from(v).map_err(|_| "An OID arc overflows 32 bits".to_string());
-    let mut arcs = vec![a, arc(b)?];
-    for s in &subids[1..] {
-        arcs.push(arc(*s)?);
-    }
-    Ok(arcs)
+    apkaudio_snmp::Oid::from_ber(body).map(apkaudio_snmp::Oid::into_arcs).map_err(|e| e.to_string())
 }
 
 fn read_value(tag: u8, body: &[u8]) -> Result<Value, String> {
@@ -630,22 +562,20 @@ fn error_status_name(status: i64) -> &'static str {
 
 // ── Presentation ───────────────────────────────────────────────────────────
 
-/// `1.3.6.1.2.1.1.1.0`. The dotted form, for a payload, a log line or a CLI.
+/// `1.3.6.1.2.1.1.1.0`. The dotted form, for a payload, a log line or a CLI
+/// — LIB.SNMP's `Oid` `Display`.
 pub fn oid_to_dotted(oid: &[u32]) -> String {
-    oid.iter().map(|arc| arc.to_string()).collect::<Vec<_>>().join(".")
+    apkaudio_snmp::Oid::from(oid).to_string()
 }
 
-/// The dotted form back to arcs, for a `--oid` on argv. A leading dot is
-/// accepted because half the world writes one.
+/// The dotted form back to arcs, for a `--oid` on argv — LIB.SNMP's strict
+/// `Oid::parse` (leading/trailing dot optional; a bad arc is named). An
+/// empty one is refused here: nothing on argv means "no OID", not the root.
 pub fn oid_from_dotted(text: &str) -> Result<Oid, String> {
-    let trimmed = text.trim().trim_start_matches('.');
-    if trimmed.is_empty() {
+    if text.trim().trim_matches('.').is_empty() {
         return Err("An empty OID".to_string());
     }
-    trimmed
-        .split('.')
-        .map(|arc| arc.parse::<u32>().map_err(|_| format!("`{arc}` is not an OID arc")))
-        .collect()
+    apkaudio_snmp::Oid::parse(text).map(apkaudio_snmp::Oid::into_arcs).map_err(|e| e.to_string())
 }
 
 /// `00:11:22:33:44:55`. Upper case, because that is how the switch's own web UI
@@ -677,10 +607,9 @@ pub fn printable(bytes: &[u8]) -> Option<String> {
 #[cfg(test)]
 mod tests {
 
-    /// The OID vectors LIB.SNMP's `Oid::from_ber`/`to_ber` hold, so this
-    /// crate's codec and the one it will converge on cannot disagree — above
-    /// all on a multi-byte FIRST sub-identifier, which the old reader split
-    /// from byte 0 alone (`2.999.3` read as `3.16.55.3`).
+    /// The OID vectors, through the LIB.SNMP codec this crate now uses —
+    /// above all a multi-byte FIRST sub-identifier, which this crate's old
+    /// reader split from byte 0 alone (`2.999.3` read as `3.16.55.3`).
     #[test]
     fn oids_decode_as_lib_snmp_does() {
         let vectors: [(&[u32], &[u8]); 4] = [

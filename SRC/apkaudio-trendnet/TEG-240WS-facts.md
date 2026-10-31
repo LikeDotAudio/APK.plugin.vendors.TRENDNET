@@ -28,10 +28,11 @@ web UI answered. This is what it said.
 Firmware `3.02.03` is TRENDnet's **combined C1.0R + C2.0R image**
 (`FW_TEG-240WS_C1.0R_C2.0R(3.02.03).zip`). The old-style login page — bare
 HTTP/0.9, `cgi_index`, `gform.js` — is the C-generation UI, not the D1. So this
-is a **C-revision** unit. The correct vendor set for it is in this crate's
-sibling `Vendor Files/` (datasheet, the five C-gen firmware images incl. the
-running 3.02.03, the C2 MIB, the C1.0R + C2.01 user guides, the management
-utility) — NOT the TEG-2**04**WS files that were there by mistake.
+is a **C-revision** unit. The correct vendor set for it is the C2 MIB in
+`Vendor Files/MIB/` plus, outside git since 2026-10-31, the datasheet, the five
+C-gen firmware images incl. the running 3.02.03, the C1.0R + C2.01 user guides
+and the management utility (`Documentation/archive/README.md` lists each with
+its checksum and how to get it back) — NOT the TEG-2**04**WS files that were there by mistake.
 
 ## Reaching it
 

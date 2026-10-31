@@ -12,7 +12,7 @@ it heard, retained. It never writes to a switch.
 | **Source** | `SRC/apkaudio-trendnet/` (this repository — https://github.com/LikeDotAudio/APK.plugin.vendors.TRENDNET.git) — crate `apkaudio-trendnet`, a member of the `DISCOVERY.Engine/SRC` cargo workspace; bins `trendnet-agent` (`src/agent.rs`, on `apk-plugin-runner`) and `trendnet-cli` (`src/main.rs`) |
 | **Talks to** | the broker, and one switch on UDP 161 |
 | **Bench unit** | `SRC/apkaudio-trendnet/TEG-240WS-facts.md` — what the TEG-240WS on the bench said, measured 2026-09-25. SNMP on it is still unverified |
-| **Vendor files** | `Vendor Files/` — manuals, datasheet, MIB zip, firmware images, the Windows utility |
+| **Vendor files** | `Vendor Files/MIB/` — the MIB zip (tracked). Manuals, datasheet, firmware and the Windows utility are outside git in `Documentation/archive/` (gitignored; its README lists each file, checksum and how to fetch it again) |
 
 A real binary nothing ran. Moved into its own container by PLAN-3316.01.
 

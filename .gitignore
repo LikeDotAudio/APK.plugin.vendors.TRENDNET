@@ -1,2 +1,7 @@
 # A standalone `cargo check` writes this; the image builds from the engine's lock (PLAN-3397.01).
 /SRC/apkaudio-trendnet/Cargo.lock
+# VENDOR ARCHIVE (owner decision 2026-10-31): TRENDnet's firmware, utility and
+# PDFs live here on disk only; Documentation/archive/README.md lists each with
+# its checksum and how to fetch it again. Only the README is tracked.
+/Documentation/archive/*
+!/Documentation/archive/README.md

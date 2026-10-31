@@ -30,7 +30,7 @@ send: publish::device_topic + publish::envelope (schemaVersion 1), retained, QoS
 
 | File | Owns |
 |---|---|
-| `src/snmp.rs` | SNMPv2c BER encode/decode (one `read_tlv`, one OID codec pinned to LIB.SNMP's vectors), `Session` (GET, GETNEXT, walk, retries, timeout) |
+| `src/snmp.rs` | SNMPv2c BER encode/decode (one `read_tlv`; OIDs through LIB.SNMP's `Oid`), `Session` (GET, GETNEXT, walk, retries, timeout) |
 | `src/mib.rs` | OIDs and decoding of the system group, interface table, duplex, Q-BRIDGE VLANs/PVIDs, the hardware address |
 | `src/publish.rs` | device id (`identity::device_id_for` from the MAC), topic (`APK.audio/System/Protocols/trendnet/Device/{deviceId}/{leaf}` via `topics::protocols`), envelopes |
 | `src/agent.rs` | the bus agent |
@@ -41,8 +41,9 @@ send: publish::device_topic + publish::envelope (schemaVersion 1), retained, QoS
 | `tests/loopback_agent.rs` | in-process SNMP agent driving `Session` over a real socket |
 | `TEG-240WS-facts.md` | what the bench unit said, 2026-09-25 |
 
-`Vendor Files/` holds the manuals, datasheets, MIB zip, firmware and utility; no code reads it.
-Where the non-MIB files should live instead (NAS or a release asset) is the owner's decision.
+`Vendor Files/MIB/` holds the MIB zip (tracked). The manuals, datasheet, firmware and utility
+live outside git in `Documentation/archive/` (gitignored, owner decision 2026-10-31); its README
+lists each file with its SHA-256 and the commit to restore it from. No code reads any of them.
 
 ## One SNMP stack — the decision (audit 2026-10-30)
 
@@ -57,9 +58,8 @@ They are not three answers to one question:
 
 So this crate is NOT retired into PLUGIN.SNMP: a retained, read-only per-switch tree has no write
 surface to share, and folding it into the MIB engine would put a write path one flag away from a
-publisher that promises never to write. What converges is the CODEC: `snmp.rs`'s OID encode/decode
-already answers LIB.SNMP's vectors (test `oids_decode_as_lib_snmp_does`), and becomes
-`apkaudio_snmp::Oid` once LIB.SNMP is published standalone (an engine member cannot take a sibling
-by path; it needs a git dependency plus the engine `[patch]`). Until then: waiting on foundation
-W03 LIB.SNMP push.
+publisher that promises never to write. What converges is the CODEC: `snmp.rs`'s OID
+encode/decode and dotted forms ARE `apkaudio_snmp::Oid` (`to_ber`, `from_ber`, `parse`,
+`Display`), taken by git at `snmp-v0.2.0` and patched to `members/LIB.SNMP` in the engine;
+test `oids_decode_as_lib_snmp_does` holds the vectors.
 
