@@ -12,14 +12,28 @@
 
 ```bash
 cd PODS/POD.THICK/DISCOVERY.Engine/SRC
-cargo test -p apkaudio-trendnet --all-targets   # lib, bin and loopback tests (47 at last run); no switch, no broker
+cargo test -p apkaudio-trendnet --all-targets   # lib, bin and loopback tests (54 at last run, 2026-10-30); no switch, no broker
 ```
 
 `Documentation/🧩Manual and Artifacts/SMOKE.md` is written by `.apk.scripts/smoke.py`.
 
 ## Not automated
 
-- No CI workflow in this repo.
+- CI: `.github/workflows/ci.yml` runs the SDK's `plugin-ci.yml@sdk-v0.5`. A standalone build/CI needs the next SDK tag (runner `session`, `plugin-volumes.yml`); in the monorepo the engine `[patch]` resolves them. Publishing tags is the owner's.
 - Nothing tests against the real TEG-240WS; its SNMP is unverified (`SRC/apkaudio-trendnet/TEG-240WS-facts.md`).
 - A second switch needs a second compose service by hand; there is no per-switch generator.
 - Image rebuild after a change, submodule push and root bump (`.apk.scripts/deploy_all.py`) are run by hand.
+
+## Delivered from the 2026-10-30 audit
+
+PLUGIN.TRENDNET is one agent of the shared plugin image (`apk-plugins:local`, DISCOVERY.Engine workspace member), running as `Plugin-TRENDNET` (profile `switches`).
+
+- **Identity by MAC, not IP (topic and client id)** — the `Device/{deviceId}` tree was keyed on the switch's MAC (`dot1dBaseBridgeAddress`, else the first real `ifPhysAddress`) by f2eea77 (LOOSE-sdk-plugin-trendnet, RP-12); the host is a field and nothing is published before the first read. Now the client id is no longer derived from the switch at all: both sessions are `apk_plugin_runner::session::Session` (unique per node and process), the per-switch retained will kept. Verified: `cargo test -p apkaudio-trendnet` (54 pass across lib, bins, loopback).
+- **One SNMP stack (decision + codec)** — decided and recorded in ARCHITECTURE ("One SNMP stack"): LIB.SNMP is the codec, PLUGIN.SNMP the MIB-driven read+write engine (kept for the MIB-driven switch UI), this crate the read-only fixed-OID publisher. `snmp.rs` has one `read_tlv` and its `read_oid` now decodes every sub-identifier before splitting the first (it mis-split a multi-byte first one, e.g. `2.999`); test `oids_decode_as_lib_snmp_does` holds it to LIB.SNMP's vectors. Adopting `apkaudio_snmp::Oid` itself: waiting on foundation W03 LIB.SNMP push (handoff filed for the engine `[patch]`).
+- **Payload version** — the envelope and both `state` documents carry `schemaVersion` (1); test `every_document_carries_the_schema_version`.
+- **CI pinned** — `plugin-ci.yml@sdk-v0.5`.
+- **Compose** — copied volume block replaced by `include:` of the engine's `plugin-volumes.yml` (`docker compose config` byte-identical). The `extends:` of plugin-base.yml: Kept by design (house plugin pattern, PRINCIPLES).
+- **RP-04 unread config keys** (from the SDK/contracts audit) — done in f2eea77: `enabled` and `inventory` removed from `config.ini`; confirmed in source.
+- **RP-01 say_unavailable owns no state** (SDK/contracts audit) — done in f2eea77 (detail only, no will); test `the_unavailable_session_owns_no_state_and_backs_off`, now also requiring the runner's `Session`.
+- **RP-08 fixed-sleep reconnect** (SDK/contracts audit) — done in f2eea77 (`broker_backoff::drain`); now the runner's `Session` drain, same backoff.
+- **RP-12 tree keyed by host/IP** (SDK/contracts audit) — done in f2eea77 (`identity::device_id_for` from the MAC); confirmed by `the_branch_is_the_hardware_address_not_the_ip`.

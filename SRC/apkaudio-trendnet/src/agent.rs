@@ -56,7 +56,8 @@
 use apkaudio_contracts::topics::MQTT_DEFAULT_PORT;
 use apkaudio_trendnet::{mib, publish, snmp};
 use clap::Parser;
-use rumqttc::{Client, LastWill, MqttOptions, QoS};
+use apk_plugin_runner::session::Session;
+use rumqttc::{Client, QoS};
 use serde_json::Value;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -113,26 +114,15 @@ fn community() -> String {
 ///
 /// DETAIL ONLY. `incoming/state` and its last will belong to the runner's own
 /// session (RP-01): a second will here would put a second owner on the
-/// module's liveness. This session sets no will and drains through
-/// `broker_backoff`, like every other session (RP-08).
+/// module's liveness. This session sets no will and is the runner's
+/// `Session`, drained on the house broker backoff (RP-08).
 fn say_unavailable(broker: &str, broker_port: u16, why: &str) -> ! {
     if let Ok((detail, retain)) = apkaudio_contracts::baremetal_io::module_incoming(publish::PROTO, "detail") {
-        let mut options = MqttOptions::new(format!("apkaudio-trendnet-unavailable-{}", std::process::id()), broker, broker_port);
-        options.set_keep_alive(Duration::from_secs(30));
-        if let Some((user, secret)) = apkaudio_contracts::broker_auth::credentials() {
-            options.set_credentials(user, secret);
-        }
-        let (client, mut connection) = Client::new(options, 8);
+        // The runner's one constructor: credentials, a client id unique per
+        // node and process, and a drain thread on the house backoff.
+        let client = Session::new(publish::PROTO, "unavailable").to(broker, broker_port).capacity(8).spawn_drained();
         let text = format!("{why} — set it in the environment the stack is brought up from, then up-stack this plugin");
         let _ = client.publish(&detail, QoS::AtLeastOnce, retain, text);
-        // The connection must be driven for anything to leave; a broker that is
-        // away is retried on the house backoff, and this never ends.
-        apkaudio_contracts::broker_backoff::drain(
-            publish::PROTO,
-            connection.iter(),
-            |e| matches!(e, rumqttc::ConnectionError::ConnectionRefused(_)),
-            |_| {},
-        );
     }
     loop {
         std::thread::sleep(Duration::from_secs(3600));
@@ -263,17 +253,11 @@ enum Watched {
 /// One broker session for one identified switch, polled until the run ends or
 /// another switch takes its address.
 fn watch(cli: &Cli, community: &str, timeout: Duration, device_id: &str, broker: &str, broker_port: u16) -> Watched {
-    // The client id carries the switch, because several of these run side by
-    // side and a shared id makes the broker disconnect all but one in a loop.
-    let client_id = format!(
-        "apkaudio-trendnet-{}",
-        apkaudio_contracts::topics::sanitize_segment(device_id)
-    );
-    let mut options = MqttOptions::new(client_id, broker, broker_port);
-    options.set_keep_alive(Duration::from_secs(30));
-    if let Some((user, secret)) = apkaudio_contracts::broker_auth::credentials() {
-        options.set_credentials(user, secret);
-    }
+    // The runner's one session constructor. Several of these run side by side
+    // (one per switch), and a shared client id makes the broker disconnect all
+    // but one in a loop: `Session`'s id is unique per node AND process, so
+    // no address or switch name has to be folded into it.
+    let mut session = Session::new(publish::PROTO, "agent").to(broker, broker_port).capacity(32);
     // THE WILL NAMES THIS SWITCH. It used to fire on
     // `Protocols/trendnet/Agent/state`, which `agent_topic` builds with no host
     // segment in it — so with two of these running, the first one to die
@@ -291,18 +275,10 @@ fn watch(cli: &Cli, community: &str, timeout: Duration, device_id: &str, broker:
     if let Ok(topic) = publish::device_topic(device_id, "state") {
         let payload = publish::unreachable(device_id, &cli.host, now_ms(), "last will: agent process exited")
             .to_string();
-        options.set_last_will(LastWill::new(topic, payload, QoS::AtLeastOnce, true));
+        // QoS 1, RETAINED — the shape the old hand-set will had.
+        session = session.last_will(topic, payload);
     }
-
-    let (client, mut connection) = Client::new(options, 32);
-    std::thread::spawn(move || {
-        apkaudio_contracts::broker_backoff::drain(
-            publish::PROTO,
-            connection.iter(),
-            |e| matches!(e, rumqttc::ConnectionError::ConnectionRefused(_)),
-            |_| {},
-        );
-    });
+    let client = session.spawn_drained();
 
     eprintln!(
         "🔀 [TRENDNET] {} ({device_id}) -> {}:{} {}",
@@ -523,6 +499,6 @@ mod tests {
         let body: String = body.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
         assert!(!body.contains("set_last_will"), "a second will on the module's state");
         assert!(!body.contains("\"state\""), "the module's state is the runner's to say");
-        assert!(body.contains("broker_backoff::drain"), "a session with no backoff");
+        assert!(body.contains("Session::new"), "a session that is not the runner's (no backoff, no unique id)");
     }
 }

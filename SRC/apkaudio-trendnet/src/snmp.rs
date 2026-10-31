@@ -480,30 +480,45 @@ fn read_unsigned(body: &[u8]) -> Result<u64, String> {
     Ok(value)
 }
 
+/// The arcs of a BER OID body. Every sub-identifier is read as base-128
+/// FIRST, and only then is the first one split into two arcs (X.690 §8.19.4):
+/// a first sub-identifier can itself be several bytes — `2.999` is
+/// `0x88 0x37` — which reading byte 0 as `arc0*40 + arc1` mis-split. Same
+/// rule and vectors as LIB.SNMP's `Oid::from_ber`, which this crate will take
+/// once LIB.SNMP is published standalone (test `oids_decode_as_lib_snmp_does`).
 fn read_oid(body: &[u8]) -> Result<Oid, String> {
     if body.is_empty() {
         return Err("An empty OID".to_string());
     }
-    let mut arcs = Vec::new();
-    arcs.push(body[0] as u32 / 40);
-    arcs.push(body[0] as u32 % 40);
-
-    let mut accumulator: u32 = 0;
+    let mut subids: Vec<u64> = Vec::new();
+    let mut accumulator: u64 = 0;
     let mut pending = false;
-    for byte in &body[1..] {
-        accumulator = accumulator
-            .checked_mul(128)
-            .and_then(|v| v.checked_add((*byte & 0x7F) as u32))
-            .ok_or("An OID arc overflows 32 bits")?;
+    for byte in body {
+        accumulator = (accumulator << 7) | u64::from(byte & 0x7F);
+        // The first sub-identifier carries up to 80 more than an arc.
+        if accumulator > u64::from(u32::MAX) + 80 {
+            return Err("An OID arc overflows 32 bits".to_string());
+        }
         pending = true;
         if byte & 0x80 == 0 {
-            arcs.push(accumulator);
+            subids.push(accumulator);
             accumulator = 0;
             pending = false;
         }
     }
     if pending {
         return Err("An OID ends mid-arc".to_string());
+    }
+    let first = subids[0];
+    let (a, b) = match first {
+        0..=39 => (0, first),
+        40..=79 => (1, first - 40),
+        _ => (2, first - 80),
+    };
+    let arc = |v: u64| u32::try_from(v).map_err(|_| "An OID arc overflows 32 bits".to_string());
+    let mut arcs = vec![a, arc(b)?];
+    for s in &subids[1..] {
+        arcs.push(arc(*s)?);
     }
     Ok(arcs)
 }
@@ -661,6 +676,28 @@ pub fn printable(bytes: &[u8]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+
+    /// The OID vectors LIB.SNMP's `Oid::from_ber`/`to_ber` hold, so this
+    /// crate's codec and the one it will converge on cannot disagree — above
+    /// all on a multi-byte FIRST sub-identifier, which the old reader split
+    /// from byte 0 alone (`2.999.3` read as `3.16.55.3`).
+    #[test]
+    fn oids_decode_as_lib_snmp_does() {
+        let vectors: [(&[u32], &[u8]); 4] = [
+            (&[1, 3, 6, 1, 2, 1, 1, 1, 0], &[0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x01, 0x00]),
+            (&[2, 999, 3], &[0x88, 0x37, 0x03]),
+            (&[1, 3, 6, 1, 4, 1, 28866], &[0x2B, 0x06, 0x01, 0x04, 0x01, 0x81, 0xE1, 0x42]),
+            (&[0, 39], &[0x27]),
+        ];
+        for (arcs, ber) in vectors {
+            assert_eq!(encode_oid(arcs), ber, "{arcs:?} encodes");
+            assert_eq!(read_oid(ber).unwrap(), arcs, "{ber:02X?} decodes");
+        }
+        assert!(read_oid(&[]).is_err());
+        assert!(read_oid(&[0x2B, 0x86]).is_err(), "ends mid-arc");
+        assert!(read_oid(&[0x2B, 0x90, 0x80, 0x80, 0x80, 0x00]).is_err(), "an arc above 32 bits");
+    }
+
     use super::*;
 
     /// The one encoding everybody gets wrong first: 1.3 share a byte as 43.

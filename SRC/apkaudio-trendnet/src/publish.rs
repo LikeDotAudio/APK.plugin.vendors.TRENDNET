@@ -96,11 +96,19 @@ pub fn device_wildcard() -> String {
     format!("{ROOT}/System/Protocols/{PROTO}/{DEVICE_HEAD}/+/+")
 }
 
+/// The shape version of every document this agent publishes — the envelope
+/// and both `state` documents. Bumped when a key is renamed, removed or
+/// changes meaning (adding one does not), so a reader can tell a shape change
+/// without going through `incoming/api`'s `contract_version`. Spelled
+/// `schemaVersion`, the contracts' own envelope key (`ControlValue`).
+pub const SCHEMA_VERSION: u32 = 1;
+
 /// The one envelope. `data` is what `mib.rs` built, UNMODIFIED, so a consumer
 /// of this topic reads exactly what a consumer of `trendnet-cli`'s stdout
 /// reads. Rewriting it here would be a second dialect of the same switch.
 pub fn envelope(device_id: &str, host: &str, leaf: &str, at_ms: i64, data: Value) -> Value {
     json!({
+        "schemaVersion": SCHEMA_VERSION,
         "deviceId": device_id,
         "host": host,
         "leaf": leaf,
@@ -117,6 +125,7 @@ pub fn envelope(device_id: &str, host: &str, leaf: &str, at_ms: i64, data: Value
 /// about a switch that has gone away.
 pub fn unreachable(device_id: &str, host: &str, at_ms: i64, why: &str) -> Value {
     json!({
+        "schemaVersion": SCHEMA_VERSION,
         "deviceId": device_id,
         "host": host,
         "leaf": "state",
@@ -132,6 +141,7 @@ pub fn unreachable(device_id: &str, host: &str, at_ms: i64, why: &str) -> Value 
 /// What it says when the switch answered and the leaves below it are fresh.
 pub fn reachable(device_id: &str, host: &str, at_ms: i64, leaves: &[&str]) -> Value {
     json!({
+        "schemaVersion": SCHEMA_VERSION,
         "deviceId": device_id,
         "host": host,
         "leaf": "state",
@@ -148,6 +158,20 @@ pub fn reachable(device_id: &str, host: &str, at_ms: i64, leaves: &[&str]) -> Va
 mod tests {
     use super::*;
     use apkaudio_contracts::topics::{parse, ParsedTopic};
+
+    /// Every document this agent says carries the shape version.
+    #[test]
+    fn every_document_carries_the_schema_version() {
+        let id = device_id(BENCH_MAC);
+        for doc in [
+            envelope(&id, "44.44.44.155", "ports", 0, json!([])),
+            unreachable(&id, "44.44.44.155", 0, "timeout"),
+            reachable(&id, "44.44.44.155", 0, &["ports"]),
+        ] {
+            assert_eq!(doc["schemaVersion"], SCHEMA_VERSION, "{doc}");
+            assert_eq!(doc["deviceId"], id.as_str());
+        }
+    }
 
     /// No contracts change is needed, because the grammar already parses this.
     /// If this ever fails, a family really does have to be declared.

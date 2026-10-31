@@ -16,8 +16,8 @@ trendnet-agent (src/agent.rs::main)
              └ run(cli, host, port)
 run: learn_identity — mib::hardware_address → publish::device_id (contract id from the MAC);
        nothing published until the switch answers
-     watch: MqttOptions + Last Will on Device/{deviceId}/state (retained)
-       broker_backoff::drain paces reconnects
+     watch: apk_plugin_runner Session (unique client id) + Last Will on Device/{deviceId}/state (retained)
+       the session's drain paces reconnects on the house backoff
        every --interval: poll_once; a different MAC at the host → old state says it left, re-learn
 poll_once: snmp::Session::open(host, community, timeout)   fresh UDP socket
      mib::hardware_address → same switch?
@@ -25,12 +25,12 @@ poll_once: snmp::Session::open(host, community, timeout)   fresh UDP socket
      mib::ports   → send "ports"      (IF-MIB columns folded by ifIndex, EtherLike duplex)
      mib::vlans   → Some → send "vlans"; None → no leaf
      send "state" = reachable + leaves | unreachable + why
-send: publish::device_topic + publish::envelope, retained, QoS 1
+send: publish::device_topic + publish::envelope (schemaVersion 1), retained, QoS 1
 ```
 
 | File | Owns |
 |---|---|
-| `src/snmp.rs` | SNMPv2c BER encode/decode, `Session` (GET, GETNEXT, walk, retries, timeout) |
+| `src/snmp.rs` | SNMPv2c BER encode/decode (one `read_tlv`, one OID codec pinned to LIB.SNMP's vectors), `Session` (GET, GETNEXT, walk, retries, timeout) |
 | `src/mib.rs` | OIDs and decoding of the system group, interface table, duplex, Q-BRIDGE VLANs/PVIDs, the hardware address |
 | `src/publish.rs` | device id (`identity::device_id_for` from the MAC), topic (`APK.audio/System/Protocols/trendnet/Device/{deviceId}/{leaf}` via `topics::protocols`), envelopes |
 | `src/agent.rs` | the bus agent |
@@ -42,3 +42,24 @@ send: publish::device_topic + publish::envelope, retained, QoS 1
 | `TEG-240WS-facts.md` | what the bench unit said, 2026-09-25 |
 
 `Vendor Files/` holds the manuals, datasheets, MIB zip, firmware and utility; no code reads it.
+Where the non-MIB files should live instead (NAS or a release asset) is the owner's decision.
+
+## One SNMP stack — the decision (audit 2026-10-30)
+
+Three crates speak SNMP: this one, PLUGIN.SNMP (`apkaudio-mib`) and LIB.SNMP (`apkaudio-snmp`).
+They are not three answers to one question:
+
+| Crate | Job |
+|---|---|
+| **LIB.SNMP** | the one OID grammar and BER codec (`Oid::parse`, `to_ber`, `from_ber`, `longest_prefix`) — the shared kernel |
+| **PLUGIN.SNMP** | the MIB-driven engine for ANY switch: compiles a MIB to a schema, reads AND writes (the MIB-driven switch UI; the TEG-240WS is its first fixture). Its write path is the reason it exists and is kept. |
+| **PLUGIN.TRENDNET** | a read-only, fixed-OID publisher of one switch's standard tables (MIB-II, IF-MIB, EtherLike, Q-BRIDGE) to the bus, keyed by the switch's MAC |
+
+So this crate is NOT retired into PLUGIN.SNMP: a retained, read-only per-switch tree has no write
+surface to share, and folding it into the MIB engine would put a write path one flag away from a
+publisher that promises never to write. What converges is the CODEC: `snmp.rs`'s OID encode/decode
+already answers LIB.SNMP's vectors (test `oids_decode_as_lib_snmp_does`), and becomes
+`apkaudio_snmp::Oid` once LIB.SNMP is published standalone (an engine member cannot take a sibling
+by path; it needs a git dependency plus the engine `[patch]`). Until then: waiting on foundation
+W03 LIB.SNMP push.
+
