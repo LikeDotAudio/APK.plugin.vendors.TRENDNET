@@ -28,6 +28,10 @@ services:
     # WHAT THIS IS, said by the container itself (PLAN-3409.01): DockTor reads
     # these with docker inspect, so its purpose and endpoint panes keep no list.
     labels:
+      # HOW THE DISCOVERY ENGINE RAISES IT (ROAD-3437 step 3A): its launch table
+      # is these two labels, equal to config.ini [trendnet] raise/serves (check.sh raise-labels).
+      audio.apk.raise: "compose"
+      audio.apk.serves: "trendnet"
       audio.apk.purpose: "TRENDnet switch tables over SNMP"
       audio.apk.purpose.what: "trendnet-agent for one switch (APK_TRENDNET_HOST), reading its tables over SNMP and publishing them. One container per switch."
       audio.apk.purpose.why: "It gives TRENDnet switches the same port-to-device view Plugin-NETGEAR gives Netgear; with no host set it has nothing to poll."
