@@ -53,7 +53,7 @@ rumqttc = "0.24"
 apkaudio-contracts = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v2.0" }
 # The house OID grammar and BER codec (LIB.SNMP). In the monorepo the engine's
 # [patch] points it back at members/LIB.SNMP.
-apkaudio-snmp = { git = "https://github.com/LikeDotAudio/APK.plugin.protocol.SNMP", tag = "snmp-v0.3.0" }
+apkaudio-snmp = { git = "https://github.com/LikeDotAudio/APK.plugin.protocol.SNMP", tag = "snmp-v2.0.0" }
 
 [lib]
 name = "apkaudio_trendnet"
