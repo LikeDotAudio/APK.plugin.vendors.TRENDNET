@@ -1,6 +1,6 @@
 [package]
 name = "apkaudio-trendnet"
-version = "0.1.0"
+version = "2.0.0"
 edition = "2024"
 # The bare-metal half of the TRENDnet web-smart switch. This crate is the ONLY
 # thing in the repository that speaks SNMP to a switch, and it speaks nothing
