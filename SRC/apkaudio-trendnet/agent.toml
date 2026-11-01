@@ -22,15 +22,16 @@ summary = "Polls one TRENDnet switch over SNMP v2c (read only), learns it by its
 # `serving` after.
 # PLUGIN-BRIDGE NETWORKING: this container is on the compose bridge, not the
 # host network, so its 127.0.0.1 is its own and NODE.BareMetal's supervisor
-# cannot reach this port from the host — it reads `unknown` until that is
-# solved. Served anyway, so `docker exec` can ask. APK_TELEMETRY_PORT moves it;
+# cannot reach this port from the host — it reads the counters in this
+# plugin's own incoming/telemetry tick instead (agent_supervision
+# serving_from_tick). Served anyway, so `docker exec` can ask. APK_TELEMETRY_PORT moves it;
 # 0 turns it off.
 port = 8219
 
 [config]
 # The keys of config.ini's [trendnet] that code in this process reads: raise,
-# by apk-plugin-runner (module_raise). `topic_publish` is NOT listed and is
-# counted in `unread_config_keys` (1) on purpose: no Rust reads it — the shell
-# does (DataBus/ledger/bus-ledger.js lifts it onto the agent record), and
-# publish::device_topic builds the family it names.
-reads = ["raise"]
+# by apk-plugin-runner (module_raise). `topic_publish` is read by the SHELL,
+# not by Rust: DataBus/ledger/bus-ledger.js lifts it onto the agent record (and
+# publish::device_topic builds the family it names), so it is listed and not
+# counted as dead. unread_config_keys == Some(0).
+reads = ["raise", "topic_publish"]

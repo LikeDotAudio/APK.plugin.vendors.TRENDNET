@@ -460,7 +460,7 @@ mod tests {
 
     /// The manifest the binary compiles in parses, declares the loopback port
     /// and lists what this process reads of config.ini's [trendnet]
-    /// (ROAD-3478). One unread key, honestly: `topic_publish` is the shell's.
+    /// (ROAD-3478). `topic_publish` is listed: the shell reads it.
     #[test]
     fn the_compiled_in_manifest_parses_and_reads_every_config_key() {
         let manifest = apkaudio_contracts::embedded_manifest!().expect("agent.toml parses");
@@ -468,8 +468,8 @@ mod tests {
         assert_eq!(manifest.telemetry_port, 8219);
         let config = apk_plugin_runner::ini_to_json(include_str!("../config.ini"));
         let keys: Vec<&str> = config["trendnet"].as_object().unwrap().keys().map(String::as_str).collect();
-        // topic_publish: read by the shell (DataBus/ledger/bus-ledger.js), by no Rust.
-        assert_eq!(manifest.unread_config_keys(keys), Some(1), "a [trendnet] key nothing reads, besides topic_publish");
+        // topic_publish: read by the shell (DataBus/ledger/bus-ledger.js), listed as read.
+        assert_eq!(manifest.unread_config_keys(keys), Some(0), "every [trendnet] key is read — `enabled` by the runner (module_enabled)");
     }
 
     /// Every topic this process publishes carries the host it is about.
