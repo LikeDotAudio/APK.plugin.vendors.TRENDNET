@@ -287,7 +287,12 @@ impl Session {
                     // A reply for a request we have given up on: read the next
                     // one rather than reporting the mismatch as a failure.
                     Ok(None) => continue,
-                    Ok(Some(binding)) => return Ok(binding),
+                    Ok(Some(binding)) => {
+                        // TRAFFIC, counted for the loopback telemetry
+                        // (ROAD-3478): the switch answered this request.
+                        apk_plugin_runner::loopback::packet_received();
+                        return Ok(binding);
+                    }
                     Err(e) => return Err(e),
                 },
                 Err(e) => last = format!("No answer from the agent: {e}"),

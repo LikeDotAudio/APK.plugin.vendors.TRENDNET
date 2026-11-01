@@ -1,0 +1,36 @@
+# Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
+# MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
+#
+# WHAT THIS AGENT IS, compiled into trendnet-agent by
+# `apk_plugin_runner::__declare_manifest!("agent.toml")` in src/agent.rs, before
+# `serve` (apkaudio_contracts::embedded_manifest!, ROAD-3472 / ROAD-3478). Not
+# read at run time: the image carries the binary, not this file. `--once` never
+# starts the runner, so it serves nothing.
+
+[agent]
+name = "trendnet"
+kind = "vendor"
+title = "TRENDnet web-smart switch agent"
+status = "live"
+summary = "Polls one TRENDnet switch over SNMP v2c (read only), learns it by its hardware address, and publishes its system, interface and VLAN tables retained under that identity."
+
+[telemetry]
+# GET /status and GET /telemetry on 127.0.0.1:8219. A PACKET is one SNMP
+# response the switch sent back to a request of ours (src/snmp.rs::Session::one,
+# a datagram that decoded as the reply to our request id). Unanswered attempts
+# and stale replies are not counted. `running` until the switch answers,
+# `serving` after.
+# PLUGIN-BRIDGE NETWORKING: this container is on the compose bridge, not the
+# host network, so its 127.0.0.1 is its own and NODE.BareMetal's supervisor
+# cannot reach this port from the host — it reads `unknown` until that is
+# solved. Served anyway, so `docker exec` can ask. APK_TELEMETRY_PORT moves it;
+# 0 turns it off.
+port = 8219
+
+[config]
+# The keys of config.ini's [trendnet] that code in this process reads: raise,
+# by apk-plugin-runner (module_raise). `topic_publish` is NOT listed and is
+# counted in `unread_config_keys` (1) on purpose: no Rust reads it — the shell
+# does (DataBus/ledger/bus-ledger.js lifts it onto the agent record), and
+# publish::device_topic builds the family it names.
+reads = ["raise"]

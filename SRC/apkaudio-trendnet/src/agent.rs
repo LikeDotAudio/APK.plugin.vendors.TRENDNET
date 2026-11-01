@@ -122,8 +122,11 @@ fn say_unavailable(broker: &str, broker_port: u16, why: &str) -> ! {
         // node and process, and a drain thread on the house backoff.
         let client = Session::new(publish::PROTO, "unavailable").to(broker, broker_port).capacity(8).spawn_drained();
         let text = format!("{why} — set it in the environment the stack is brought up from, then up-stack this plugin");
-        let _ = client.publish(&detail, QoS::AtLeastOnce, retain, text);
+        apk_plugin_runner::loopback::published(client.publish(&detail, QoS::AtLeastOnce, retain, text).is_ok());
     }
+    // It waits rather than exits (no restart loop), but it will never poll:
+    // the loopback telemetry reads `failed`, with the reason (ROAD-3478).
+    apk_plugin_runner::loopback::fatal(why.to_string());
     loop {
         std::thread::sleep(Duration::from_secs(3600));
     }
@@ -157,6 +160,9 @@ fn main() {
         run(cli, &broker, port);
         return;
     }
+    // The compiled-in agent.toml (ROAD-3478): loopback telemetry on
+    // 127.0.0.1:8219 — `running` until the switch answers SNMP, `serving` after.
+    apk_plugin_runner::__declare_manifest!("agent.toml");
     apk_plugin_runner::serve(
         apk_plugin_runner::Plugin {
             token: "trendnet",
@@ -430,7 +436,10 @@ fn poll_once(client: &Client, device_id: &str, host: &str, community: &str, time
 fn send(client: &Client, device_id: &str, leaf: &str, payload: Value) {
     match publish::device_topic(device_id, leaf) {
         Ok(topic) => {
-            let _ = client.publish(topic, QoS::AtLeastOnce, true, payload.to_string());
+            // Counted (ROAD-3478): a refusal is a publish_failure, not silence.
+            apk_plugin_runner::loopback::published(
+                client.publish(topic, QoS::AtLeastOnce, true, payload.to_string()).is_ok(),
+            );
         }
         Err(e) => eprintln!("❌ [TRENDNET] cannot address {device_id}/{leaf}: {e}"),
     }
@@ -448,6 +457,20 @@ fn send(client: &Client, device_id: &str, leaf: &str, payload: Value) {
 #[cfg(test)]
 mod tests {
     const AGENT_RS: &str = include_str!("agent.rs");
+
+    /// The manifest the binary compiles in parses, declares the loopback port
+    /// and lists what this process reads of config.ini's [trendnet]
+    /// (ROAD-3478). One unread key, honestly: `topic_publish` is the shell's.
+    #[test]
+    fn the_compiled_in_manifest_parses_and_reads_every_config_key() {
+        let manifest = apkaudio_contracts::embedded_manifest!().expect("agent.toml parses");
+        assert_eq!(manifest.name, "trendnet");
+        assert_eq!(manifest.telemetry_port, 8219);
+        let config = apk_plugin_runner::ini_to_json(include_str!("../config.ini"));
+        let keys: Vec<&str> = config["trendnet"].as_object().unwrap().keys().map(String::as_str).collect();
+        // topic_publish: read by the shell (DataBus/ledger/bus-ledger.js), by no Rust.
+        assert_eq!(manifest.unread_config_keys(keys), Some(1), "a [trendnet] key nothing reads, besides topic_publish");
+    }
 
     /// Every topic this process publishes carries the host it is about.
     ///
