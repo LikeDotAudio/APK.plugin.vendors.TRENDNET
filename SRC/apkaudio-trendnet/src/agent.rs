@@ -183,7 +183,7 @@ fn run(cli: Cli, broker: &str, broker_port: u16) {
     // restart loop.
     if cli.host.trim().is_empty() {
         let why = "no switch to watch: --host is empty (set APK_TRENDNET_HOST)".to_string();
-        eprintln!("{}", serde_json::json!({ "error": why }));
+        apk_plugin_runner::elog!(error, "{}", serde_json::json!({ "error": why }));
         if cli.once {
             std::process::exit(1);
         }
@@ -241,7 +241,7 @@ fn learn_identity(cli: &Cli, community: &str, timeout: Duration) -> Option<Strin
             Ok(None) => "answered SNMP but offered no hardware address (BRIDGE-MIB or ifPhysAddress)".to_string(),
             Err(why) => why,
         };
-        eprintln!("{}", serde_json::json!({ "host": cli.host, "error": format!("identity unknown: {why}") }));
+        apk_plugin_runner::elog!(error, "{}", serde_json::json!({ "host": cli.host, "error": format!("identity unknown: {why}") }));
         if cli.once {
             return None;
         }
@@ -306,7 +306,7 @@ fn watch(cli: &Cli, community: &str, timeout: Duration, device_id: &str, broker:
         apk_plugin_runner::tick();
         if let Some(other) = seen.filter(|other| other != device_id) {
             let why = format!("{} now answers as {other}; this switch is no longer at that address", cli.host);
-            eprintln!("🔁 [TRENDNET] {why}");
+            apk_plugin_runner::elog!(warn, "🔁 [TRENDNET] {why}");
             send(&client, device_id, "state", publish::unreachable(device_id, &cli.host, now_ms(), &why));
             break Watched::Replaced;
         }
@@ -347,7 +347,7 @@ fn poll_once(client: &Client, device_id: &str, host: &str, community: &str, time
     let session = match snmp::Session::open(host, community, timeout) {
         Ok(session) => session,
         Err(why) => {
-            eprintln!("❌ [TRENDNET] {host}: {why}");
+            apk_plugin_runner::elog!(error, "❌ [TRENDNET] {host}: {why}");
             send(client, device_id, "state", publish::unreachable(device_id, host, at, &why));
             return None;
         }
@@ -375,7 +375,7 @@ fn poll_once(client: &Client, device_id: &str, host: &str, community: &str, time
                 published.push(leaf);
             }
             Err(why) => {
-                eprintln!("⚠️  [TRENDNET] {host} {leaf}: {why}");
+                apk_plugin_runner::elog!(warn, "⚠️  [TRENDNET] {host} {leaf}: {why}");
                 first_failure.get_or_insert(format!("{leaf}: {why}"));
             }
         }
@@ -394,7 +394,7 @@ fn poll_once(client: &Client, device_id: &str, host: &str, community: &str, time
         }
         Ok(None) => {}
         Err(why) => {
-            eprintln!("⚠️  [TRENDNET] {host} vlans: {why}");
+            apk_plugin_runner::elog!(warn, "⚠️  [TRENDNET] {host} vlans: {why}");
             first_failure.get_or_insert(format!("vlans: {why}"));
         }
     }
@@ -441,7 +441,7 @@ fn send(client: &Client, device_id: &str, leaf: &str, payload: Value) {
                 client.publish(topic, QoS::AtLeastOnce, true, payload.to_string()).is_ok(),
             );
         }
-        Err(e) => eprintln!("❌ [TRENDNET] cannot address {device_id}/{leaf}: {e}"),
+        Err(e) => apk_plugin_runner::elog!(error, "❌ [TRENDNET] cannot address {device_id}/{leaf}: {e}"),
     }
 }
 
