@@ -5,3 +5,6 @@
 # its checksum and how to fetch it again. Only the README is tracked.
 /Documentation/archive/*
 !/Documentation/archive/README.md
+
+# Vendor material is not published. Keep your own copy here; it stays untracked.
+/Vendor Files/MIB/MIB_TEG-240WS_C2.zip
