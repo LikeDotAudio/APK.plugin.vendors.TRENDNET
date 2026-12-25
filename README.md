@@ -1,5 +1,7 @@
 # APK:plugin:TRENDNET
 
+**Documentation:** [Manual](Documentation/%F0%9F%A7%A9Manual%20and%20Artifacts/MANUAL.md) · [Contracts](Documentation/%F0%9F%A4%9DStandards%20and%20Protocols/CONTRACTS.md) · [Character](Documentation/%F0%9F%8F%9BPhilosophy/CHARACTER.md) · [Development ideas](Documentation/%F0%9F%92%A1Notes%20and%20Ideas/DEVELOPMENT-IDEAS.md)
+
 TRENDnet switch tables over SNMP, one container per switch. Reads a web-smart
 switch (written against the TEG-240WS) over SNMPv2c — MIB-II, IF-MIB,
 EtherLike-MIB duplex and, when present, Q-BRIDGE-MIB VLANs — and publishes what
@@ -12,7 +14,7 @@ it heard, retained. It never writes to a switch.
 | **Source** | `SRC/apkaudio-trendnet/` (this repository — https://github.com/LikeDotAudio/APK.plugin.vendors.TRENDNET.git) — crate `apkaudio-trendnet`, a member of the `DISCOVERY.Engine/SRC` cargo workspace; bins `trendnet-agent` (`src/agent.rs`, on `apk-plugin-runner`) and `trendnet-cli` (`src/main.rs`) |
 | **Talks to** | the broker, and one switch on UDP 161 |
 | **Bench unit** | `SRC/apkaudio-trendnet/TEG-240WS-facts.md` — what the TEG-240WS on the bench said, measured 2026-09-25. SNMP on it is still unverified |
-| **Vendor files** | `Vendor Files/MIB/` — the MIB zip (tracked). Manuals, datasheet, firmware and the Windows utility are outside git in `Documentation/archive/` (gitignored; its README lists each file, checksum and how to fetch it again) |
+| **Vendor files** | `Vendor Files/MIB/` — the MIB zip (on disk, git-ignored). Manuals, datasheet, firmware and the Windows utility are also outside git, in `Documentation/archive/` (gitignored; its README lists each file, checksum and how to fetch it again) |
 
 A real binary nothing ran. Moved into its own container by PLAN-3316.01.
 

@@ -7,7 +7,7 @@ clone, so on 2026-10-31 (owner decision) they were taken out of git with `git rm
 moved here; this folder is gitignored except for this README. History is not rewritten:
 every file is still in this repository's history at the commit named in the last column.
 
-The MIB (`Vendor Files/MIB/MIB_TEG-240WS_C2.zip`) stays in git — it is the one vendor file the
+The MIB (`Vendor Files/MIB/MIB_TEG-240WS_C2.zip`) stayed in git until commit 88b6764 (it is now on disk only, git-ignored) — it is the one vendor file the
 code relates to (`SRC/apkaudio-trendnet/src/mib.rs`, PLUGIN.SNMP's fixture).
 
 ## Getting them back

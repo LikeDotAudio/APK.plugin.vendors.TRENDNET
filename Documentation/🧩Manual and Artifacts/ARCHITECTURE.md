@@ -41,7 +41,7 @@ send: publish::device_topic + publish::envelope (schemaVersion 1), retained, QoS
 | `tests/loopback_agent.rs` | in-process SNMP agent driving `Session` over a real socket |
 | `TEG-240WS-facts.md` | what the bench unit said, 2026-09-25 |
 
-`Vendor Files/MIB/` holds the MIB zip (tracked). The manuals, datasheet, firmware and utility
+`Vendor Files/MIB/` holds the MIB zip (on disk, git-ignored). The manuals, datasheet, firmware and utility
 live outside git in `Documentation/archive/` (gitignored, owner decision 2026-10-31); its README
 lists each file with its SHA-256 and the commit to restore it from. No code reads any of them.
 
